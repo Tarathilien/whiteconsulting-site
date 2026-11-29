@@ -111,7 +111,7 @@ function estimateTotal() {
 function stepNumber() { return history.length + 1; }
 
 /* ---------------------------------------------------------------- the sky (canvas): a constellation atlas
-   One constellation per section (IT, AI, compliance, sensitive data), each a flowing line of stars.
+   One constellation per section (IT, AI, compliance, sensitive data), each a zigzag of stars with short spurs.
    Stars stay a neutral white while the visitor answers; colors are revealed only at the end. */
 var S = [], par = [], M = [], lines = [], starIds = [], starAns = [], starGroup = [];
 var cam = { x: 0, y: 0, z: 1.25 }, anim = null, layers = [], seed = 11, px = 0, py = 0, slow = 0, t0 = 0, last = 0;
@@ -161,37 +161,68 @@ function focusOn(i) { return { x: S[i][0], y: S[i][1], z: STAR_Z }; }
 function good(code, id) { return code === "Y" || code === "P" || Array.isArray(code) || (id === "A1" && code === "N"); }
 function goodAt(i) { return good(starAns[i], starIds[i]); }
 /**
- * Where the next star of a group goes, and which star it joins. Constellations branch like real ones:
- * most stars continue the line, some fork from an earlier star, and any group of 4 or more has at least one fork.
- * Returns { pos, parent }. Placement depends on the answers so far, so shapes differ by visitor.
+ * Geometry of a constellation: a zigzag spine with a one-star spur off every second spine star, starting at the second.
+ * Every line is straight and every star is a sharp bend. The answer given at a star sets the size of the bend
+ * to the next star (Yes 72, Partly 98, No 124, Not sure 58 degrees, or 85 for a multi-select), so changing an
+ * answer with Back reshapes everything after it. Forks never depend on how an answer scores, only on position.
+ * Order inside a group: spine, spine, spur, spine, spine, spur, spine, spine, spur, ... so a group of 4 or more always forks.
  */
+var LENS = [96, 84, 100, 88, 94, 86], MAG_BY = { Y: 72, P: 98, N: 124 };
+var START_H = { it: -20, ai: -16, comp: -24, addon: -30 }, MIN_D = 44;
+var hd = [], role = [];
+function turnMag(code) { return Array.isArray(code) ? 85 : (MAG_BY[code] || 58); }
+function normDeg(d) { return ((d % 360) + 540) % 360 - 180; }
+function segDist(q, a, b) {
+  var dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(q[0] - (a[0] + t * dx), q[1] - (a[1] + t * dy));
+}
+function segCross(p1, p2, p3, p4) {
+  function o(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+  return o(p1, p2, p3) * o(p1, p2, p4) < 0 && o(p3, p4, p1) * o(p3, p4, p2) < 0;
+}
+/** Tries headings around the wanted one until a star fits: clear of every star and line, and at least 38 degrees from the parent's other lines. */
+function tryPlace(parent, heading, L, mags) {
+  var P = S[parent];
+  for (var m = 0; m < mags.length; m++) {
+    var hh = heading + mags[m], q = [P[0] + L * Math.cos(hh * Math.PI / 180), P[1] + L * Math.sin(hh * Math.PI / 180)], ok = true;
+    for (var j = 0; j < S.length && ok; j++) if (j !== parent && (Math.hypot(S[j][0] - q[0], S[j][1] - q[1]) < MIN_D || segDist(S[j], P, q) < MIN_D * .7)) ok = false;
+    for (var e = 1; e < S.length && ok; e++) {
+      var a = par[e]; if (a == null) continue;
+      if (a === parent || e === parent) {
+        var o = a === parent ? e : a, oa = Math.atan2(S[o][1] - P[1], S[o][0] - P[0]) * 180 / Math.PI;
+        if (Math.abs(normDeg(oa - hh)) < 38) ok = false;
+      } else if (segCross(P, q, S[a], S[e]) || segDist(q, S[a], S[e]) < MIN_D * .7) ok = false;
+    }
+    if (ok) return { pos: [Math.round(q[0]), Math.round(q[1])], hd: normDeg(hh) };
+  }
+  return null;
+}
+/** Last resort so a star is always placed: the direction that leaves the most room. */
+function roomiest(parent, L) {
+  var P = S[parent], best = null, bd = -1;
+  for (var d = -180; d < 180; d += 15) {
+    var q = [P[0] + L * Math.cos(d * Math.PI / 180), P[1] + L * Math.sin(d * Math.PI / 180)], md = 1e9;
+    for (var j = 0; j < S.length; j++) if (j !== parent) md = Math.min(md, Math.hypot(S[j][0] - q[0], S[j][1] - q[1]));
+    if (md > bd) { bd = md; best = { pos: [Math.round(q[0]), Math.round(q[1])], hd: d }; }
+  }
+  return best;
+}
+/** Where the next star of a group goes, which star it joins, its heading and whether it is on the spine or a spur. */
 function placeStar(gk) {
   var a = ANCHOR[gk], mine = [];
   for (var j = 0; j < starIds.length; j++) if (starGroup[j] === gk) mine.push(j);
-  if (!mine.length) return { pos: [a[0], a[1]], parent: null };
-  var x = 7; for (var k = 0; k < starIds.length; k++) x = (x * 31 + (k + 3) * (String(starAns[k]).length + 1)) % 9973;
-  function r() { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }
-  r(); r();
-  var kids = {}; mine.forEach(function (m) { if (par[m] != null) kids[par[m]] = (kids[par[m]] || 0) + 1; });
-  var hasFork = Object.keys(kids).some(function (k2) { return kids[k2] >= 2; });
-  var last = mine[mine.length - 1], parent = last;
-  var mustFork = mine.length >= 3 && !hasFork;
-  if (mustFork || (mine.length >= 2 && r() < .35)) {
-    var options = mine.slice(0, -1).filter(function (m) { return (kids[m] || 0) < 2; });
-    if (options.length) parent = options[Math.floor(r() * options.length)];
-  }
-  var cx = 0, cy = 0; mine.forEach(function (m) { cx += S[m][0]; cy += S[m][1]; }); cx /= mine.length; cy /= mine.length;
-  var p = S[parent], away = Math.atan2(p[1] - cy, p[0] - cx);
-  if (mine.length === 1) away = r() * 6.283;
-  var best = null, bs = -1e9;
-  for (var t = 0; t < 60; t++) {
-    var ang = away + (r() - .5) * 2.4, d = 80 + r() * 34, qx = p[0] + Math.cos(ang) * d, qy = p[1] + Math.sin(ang) * d;
-    var md = 1e9; for (var j2 = 0; j2 < S.length; j2++) md = Math.min(md, Math.hypot(S[j2][0] - qx, S[j2][1] - qy));
-    var far = Math.hypot(qx - a[0], qy - a[1]);
-    var sc = (md < 66 ? -1e6 : 0) - Math.max(0, far - GROUP_R) * 4 + md * .15 + r() * 20;
-    if (sc > bs) { bs = sc; best = [Math.round(qx), Math.round(qy)]; }
-  }
-  return { pos: best, parent: parent };
+  if (!mine.length) return { pos: [a[0], a[1]], parent: null, hd: START_H[gk], role: "s" };
+  var n = mine.length, mag = turnMag(starAns[mine[n - 1]]), sp = mine[0], spines = 0;
+  mine.forEach(function (m) { if (role[m] === "s") { sp = m; spines++; } });
+  var spur = n >= 2 && (n - 2) % 3 === 0, sign = spines % 2 ? 1 : -1, turn, L;
+  if (spur) { turn = -sign * (60 + (mag - 58) / 3); L = 78; }
+  else if (spines === 1) { turn = (mag - 80) / 2; L = LENS[0]; }
+  else { turn = sign * mag; L = LENS[(spines - 1) % LENS.length]; }
+  var base = hd[sp] + turn;
+  var r = tryPlace(sp, base, L, [0, -12, 12, -24, 24, -36, 36, -48, 48]) ||
+          tryPlace(sp, base, L * 1.2, [0, -15, 15, -30, 30, -45, 45, -60, 60, -75, 75, -90, 90]) ||
+          roomiest(sp, L);
+  return { pos: r.pos, parent: sp, hd: r.hd, role: spur ? "u" : "s" };
 }
 /** Shows the star for question id, adding it if needed, and flies to it. */
 function showStar(id, cb) {
@@ -199,7 +230,7 @@ function showStar(id, cb) {
   if (i < 0) {
     var gk = groupOf(id), spot = placeStar(gk);
     i = starIds.length;
-    S.push(spot.pos); par.push(spot.parent); M.push(.5 + rnd() * .5);
+    S.push(spot.pos); par.push(spot.parent); hd.push(spot.hd); role.push(spot.role); M.push(.5 + rnd() * .5);
     starIds.push(id); starGroup.push(gk);
     var newGroup = spot.parent === null;
     if (i === 0) { fly(focusOn(0), 2.2, .5, null, cb); return; }
@@ -210,7 +241,7 @@ function showStar(id, cb) {
 }
 /** Removes stars from index keep on (used by Back). */
 function trimStars(keep) {
-  starIds.length = keep; starAns.length = keep; starGroup.length = keep; S.length = keep; par.length = keep; M.length = keep;
+  starIds.length = keep; starAns.length = keep; starGroup.length = keep; S.length = keep; par.length = keep; hd.length = keep; role.length = keep; M.length = keep;
   lines.length = Math.max(0, keep - 1);
 }
 function bbox() {
