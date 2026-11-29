@@ -678,7 +678,7 @@ function onResult(r) {
   tsToken = "";
   if (r.error === "contact" || r.error === "consent" || r.error === "botcheck" || r.error === "limit") {
     formErr = {}; formMsg = esc(r.message || "Please check the form and try again.");
-    if (r.error === "limit") formMsg += ' Or <a href="' + CFG.BOOK + '">book a free meeting</a>.';
+    if (r.error === "limit") formMsg += ' Or <a href="' + CFG.BOOK + '">book a free call</a>.';
     cur = { t: "contact" }; renderContact(true);
     var m = card.querySelector(".j-formmsg"); if (m) m.setAttribute("tabindex", "-1"), m.focus();
     return;

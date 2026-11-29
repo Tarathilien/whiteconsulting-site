@@ -55,8 +55,8 @@ p{margin:0 0 14px}
 .btn[disabled]{opacity:.6;cursor:wait}
 
 /* hero */
-.hero{position:relative;min-height:min(86vh,780px);display:flex;align-items:center;background:#0B1426 url("img/hero-sm.jpg") center/cover no-repeat;overflow:hidden}
-@media(min-width:900px){.hero{background-image:url("img/hero.jpg")}}
+.hero{position:relative;min-height:min(86vh,780px);display:flex;align-items:center;background:#0B1426 url("img/hero-cas-sm.jpg") center/cover no-repeat;overflow:hidden}
+@media(min-width:900px){.hero{background-image:url("img/hero-cas.jpg")}}
 .hero::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,14,28,.94) 0%,rgba(8,14,28,.78) 42%,rgba(8,14,28,.15) 80%),linear-gradient(0deg,#0B1426 0%,rgba(11,20,38,0) 22%)}
 .hero .wrap{position:relative;padding-top:70px;padding-bottom:90px}
 .hero h1{max-width:11em;margin-bottom:20px}
@@ -537,3 +537,19 @@ a.more{padding:10px 0;margin-top:4px}
 .j-row.j-fin{flex-wrap:wrap}.j-row.j-fin a{flex:1 1 auto;white-space:nowrap}
 @media print{.js .rv{opacity:1!important;transform:none!important}}
 @media (min-width:900px) and (min-aspect-ratio:6/5) and (max-height:760px){.j-stage.j-done:not(.j-plain) .j-card{padding:16px 20px}.j-stage.j-done .j-tally li{padding:3px 0}.j-stage.j-done .j-card .j-sub{margin-bottom:10px}}
+
+/* Fireflies over the woodland foreground of the home hero: six on staggered cycles, so two or three glow at a time */
+.fireflies{position:absolute;left:0;right:0;bottom:0;height:34%;pointer-events:none;overflow:hidden}
+.fireflies i{position:absolute;width:4px;height:4px;border-radius:50%;background:#f6f3b0;box-shadow:0 0 6px 2px rgba(230,236,140,.75),0 0 16px 6px rgba(214,224,110,.28);opacity:0;animation:ffglow 9s ease-in-out infinite,ffdrift 14s ease-in-out infinite alternate}
+.fireflies i:nth-child(1){left:62%;bottom:38%;animation-delay:0s,-3s}
+.fireflies i:nth-child(2){left:78%;bottom:20%;animation-delay:-3s,-7s;animation-duration:10s,16s}
+.fireflies i:nth-child(3){left:89%;bottom:52%;animation-delay:-6s,-1s;animation-duration:8.5s,13s}
+.fireflies i:nth-child(4){left:9%;bottom:14%;animation-delay:-1.5s,-10s;animation-duration:11s,15s}
+.fireflies i:nth-child(5){left:70%;bottom:64%;animation-delay:-4.5s,-5s;animation-duration:9.5s,17s}
+.fireflies i:nth-child(6){left:24%;bottom:6%;animation-delay:-7.5s,-12s;animation-duration:10.5s,14s}
+@keyframes ffglow{0%,22%{opacity:0}34%{opacity:.95}42%{opacity:.55}50%{opacity:.9}62%,100%{opacity:0}}
+@keyframes ffdrift{0%{transform:translate(0,0)}25%{transform:translate(18px,-14px)}50%{transform:translate(34px,4px)}75%{transform:translate(12px,20px)}100%{transform:translate(-14px,-8px)}}
+@media(max-width:620px){.fireflies{height:26%}.fireflies i:nth-child(4),.fireflies i:nth-child(6){display:none}}
+@media(prefers-reduced-motion:reduce){.fireflies{display:none}}
+/* Phones: frame the hero painting so Cassiopeia sits in view */
+@media(max-width:620px){.hero{background-position:67% center}}
