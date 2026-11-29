@@ -19,12 +19,14 @@ var CFG = {
 };
 /* Results-page and journey wording (approved 2026-11-29, items 1 to 5). Facts are the three cited on the home page. */
 var WORDS = {
-  cta: function (label) { return label ? "Book a free 20-minute call about " + label : "Book a free 20-minute call"; },
+  cta: "Book my free 20-minute call",
+  care: { "Getting started": "This is a starting point, not a grade. Each gap below comes with a first fix.", "Building": "You have a base to build on. Each gap below comes with a first fix." },
+  careShort: { "Getting started": "A starting point, not a grade.", "Building": "A base to build on." },
   meeting: ["20 minutes on Google Meet, at a time you pick.", "We go through your top gaps together, and you leave with a clear first step.", "No obligation. If a package would help, I will tell you what it covers and what it costs."],
   /* Client results, shown under "Recent work" only with written permission from each client. Empty until permission is in hand. */
   proof: [],
   locked: "Reviewed in the Business Health Check",
-  launch: "Charting your constellation. First stop: the basics that keep you in control.",
+  launch: "Charting your constellation. First stop: the IT basics. AI comes next.",
   itDone: "IT foundations charted. Next: how your team uses AI.",
   itFact: "78% of workers who use AI at work bring their own tools (Microsoft and LinkedIn, 2024 Work Trend Index).",
   aiDoneNonprofit: "AI use charted. Next: what funders and auditors expect.",
@@ -118,7 +120,8 @@ function stepNumber() { return history.length + 1; }
    Stars stay a neutral white while the visitor answers; colors are revealed only at the end. */
 var S = [], par = [], M = [], lines = [], starIds = [], starAns = [], starGroup = [];
 var cam = { x: 0, y: 0, z: 1.25 }, anim = null, layers = [], seed = 11, px = 0, py = 0, slow = 0, t0 = 0, last = 0;
-var neb = null;                                    // pre-drawn nebula and distant galaxies
+var neb = null, idleSkip = 0, shoot = null;
+function shootStar() { if (!plain) shoot = { t: 0, x: W * (.12 + Math.random() * .5), y: H * (.06 + Math.random() * .14) }; }                                    // pre-drawn nebula and distant galaxies
 var GROUPS = ["it", "ai", "comp", "addon"];
 var ANCHOR = { it: [0, 0], ai: [720, -70], comp: [70, 560], addon: [780, 510] };
 var GROUP_R = 230, STAR_Z = 2.6;
@@ -134,7 +137,7 @@ var FLOWQ = "(max-width: 620px)";
 function flow() { return !plain && !!(window.matchMedia && window.matchMedia(FLOWQ).matches); }
 function ayf() { return flow() ? .5 : .34; }
 var lastDims = "";
-function size() { var nw = stage.clientWidth || 600, nh = (flow() ? c.offsetHeight : stage.clientHeight) || 600, key = nw + "x" + nh + (flow() ? "f" : ""); if (key === lastDims) return; lastDims = key; W = nw; H = nh; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); buildNebula(); if (cur && cur.t === "done" && revealT0 && !plain) { var a = doneArgs(); fly(fitTo(a[0], a[1], a[2], a[3], .9), .01, 0, null, null); } }
+function size() { var nw = stage.clientWidth || 600, nh = (flow() ? c.offsetHeight : stage.clientHeight) || 600, key = nw + "x" + nh + (flow() ? "f" : ""); if (key === lastDims) return; lastDims = key; W = nw; H = nh; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); buildNebula(); if (cur && cur.t === "done" && revealT0 && !plain) { var a = doneArgs(); fly(fitTo(a[0], a[1], a[2], a[3], .9), .01, 0, null, null); } else if (cur && cur.t === "contact" && !plain) contactFit(.5, null); }
 function buildSky() { var n = [230, 170, 120], d = [.15, .4, .7], r = [.7, 1.1, 1.7]; for (var l = 0; l < 3; l++) { var a = []; for (var i = 0; i < n[l]; i++) a.push({ x: (rnd() - .5) * 5000, y: (rnd() - .5) * 3200, r: r[l] * (.6 + rnd() * .9), p: rnd() * 6.28 }); layers.push({ d: d[l], s: a }); } }
 /** Draws the nebula glow and a few distant galaxies once, on an offscreen canvas 1.6 times the stage. */
 function buildNebula() {
@@ -270,6 +273,11 @@ function fitView(centerFrac, heightFrac, dur, cb, widthFrac, centerX) {
 var SIDE_Q = "(min-width: 900px) and (min-aspect-ratio: 6/5)";
 function sideLayout() { return !!(window.matchMedia && window.matchMedia(SIDE_Q).matches); }
 function doneArgs() { return sideLayout() ? [.5, .64, .27, .3] : flow() ? [.5, .84, .9, .5] : [.28, .42, .44, .5]; }
+function contactFit(dur, cb) {
+  if (flow()) { fitView(.5, .66, dur, cb); return; }
+  if (stage.classList.contains("j-long")) { fitView(56 / H, 84 / H, dur, cb); return; }
+  fitView(.15, .26, dur, cb);
+}
 function doneFit(dur, cb) { var a = doneArgs(); fitView(a[0], a[1], dur, cb, a[2], a[3]); }
 function glow(x, y, r, col, a) { var gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col.replace("A", a)); gr.addColorStop(1, col.replace("A", 0)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); }
 /** The color a star shows. Neutral until the reveal reaches it. */
@@ -283,6 +291,7 @@ function starStyle(n, now) {
 function frame(ts) {
   requestAnimationFrame(frame);
   if (plain || document.hidden || !inView || stage.hasAttribute("inert")) { last = ts; if (anim && (document.hidden || !inView)) { var pa = anim; anim = null; cam.x = pa.b.x; cam.y = pa.b.y; cam.z = pa.b.z; if (pa.seg != null) lines[pa.seg] = 1; if (pa.cb) pa.cb(); } return; }
+  if (!anim && !shoot && !(revealT0 && ts / 1000 - revealT0 < 4)) { idleSkip ^= 1; if (idleSkip) return; }
   var raw = (ts - last) / 1000 || 0;
   if (anim) { if (raw > .06) { slow++; if (slow > 25) { setPlain(true, true); return; } } else if (slow > 0) slow -= .25; }
   var dt = Math.min(.05, raw); last = ts; var t = (ts - t0) / 1000, now = ts / 1000;
@@ -309,6 +318,7 @@ function frame(ts) {
     }
   }
   g.globalAlpha = 1; var z = cam.z;
+  if (shoot) { shoot.t += dt / .7; if (shoot.t >= 1) shoot = null; else { var sk = shoot.t, sx = shoot.x + sk * W * .22, sy = shoot.y + sk * H * .12, tl = 70 * Math.sin(Math.PI * sk), sg = g.createLinearGradient(sx - tl, sy - tl * .55, sx, sy); sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(1, "rgba(255,255,255,.9)"); g.strokeStyle = sg; g.lineWidth = 1.6; g.beginPath(); g.moveTo(sx - tl, sy - tl * .55); g.lineTo(sx, sy); g.stroke(); g.lineWidth = 1; } }
   function P(i) { return [ax + (S[i][0] - cam.x) * z, ay + (S[i][1] - cam.y) * z]; }
   // lines inside each constellation
   g.lineWidth = 1.4;
@@ -325,12 +335,12 @@ function frame(ts) {
     var q = P(n), r = Math.max(2.2, Math.min(8, 2.2 * z)) * (.75 + .5 * (M[n] || .8)), vis = n === 0 ? 1 : (lines[n - 1] || 0);
     if (vis <= 0) continue; g.globalAlpha = vis;
     var st = starStyle(n, now);
-    if (revealT0) { var rk = now - revealT0 - n * .09; if (rk > 0 && rk < 1) r *= 1 + (st === "amber" ? 1.7 : .9) * Math.sin(Math.PI * rk); }
+    if (revealT0) { var rk = now - revealT0 - n * .09; if (rk > 0 && rk < 1) r *= 1 + (st === "amber" ? .5 : 1.4) * Math.sin(Math.PI * rk); }
     if (st === "open") { g.fillStyle = "#fff"; g.beginPath(); g.arc(q[0], q[1], r, 0, 6.283); g.fill(); if (n === curStar) glow(q[0], q[1], r * (7 + Math.sin(t * 3) * 1.2), "rgba(226,188,104,A)", .55); }
     else if (st === "neutral") { glow(q[0], q[1], r * 4.5, "rgba(235,238,250,A)", .35); g.fillStyle = "#f4f1e6"; g.beginPath(); g.arc(q[0], q[1], r, 0, 6.283); g.fill(); }
-    else if (st === "gold") { glow(q[0], q[1], r * 6, "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(q[0], q[1], r * 1.15, 0, 6.283); g.fill(); }
+    else if (st === "gold") { glow(q[0], q[1], r * 6 * (.9 + .1 * Math.sin(t * 1.6 + n)), "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(q[0], q[1], r * 1.15, 0, 6.283); g.fill(); }
     else if (st === "ring") { glow(q[0], q[1], r * 4.5, "rgba(226,188,104,A)", .45); g.strokeStyle = "#f1cd7c"; g.lineWidth = 1.6; g.beginPath(); g.arc(q[0], q[1], r * 1.6, 0, 6.283); g.stroke(); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(q[0], q[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
-    else { var pu = .75 + .25 * Math.sin(t * 3 + n); glow(q[0], q[1], r * 7 * pu, "rgba(224,140,58,A)", .6); g.strokeStyle = "#f0a24a"; g.lineWidth = 2; g.beginPath(); g.arc(q[0], q[1], r * 1.8 * pu, 0, 6.283); g.stroke(); g.fillStyle = "#f0a24a"; g.beginPath(); g.arc(q[0], q[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    else { glow(q[0], q[1], r * 4, "rgba(224,140,58,A)", .28); g.strokeStyle = "#f0a24a"; g.lineWidth = 1.8; g.beginPath(); g.arc(q[0], q[1], r * 1.7, 0, 6.283); g.stroke(); g.lineWidth = 1; }
     g.globalAlpha = 1;
   }
   // labels at the reveal
@@ -364,7 +374,7 @@ function setPlain(on, auto) {
   else {
     size();
     if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) { cam.x = S[i][0]; cam.y = S[i][1]; cam.z = 3.1; } }
-    else if (cur.t === "contact") fitView(flow() ? .5 : .15, flow() ? .66 : .26, .01, null);
+    else if (cur.t === "contact") contactFit(.01, null);
     else if (cur.t === "done") doneFit(.01, null);
   }
   if (pending) pending(); else render(true);
@@ -392,6 +402,8 @@ function setCard(html, cls) {
   card.className = "j-card" + (cls ? " " + cls : "");
   card.innerHTML = html;
   bindTop();
+  stage.classList.remove("j-long");
+  if (!plain && !flow() && cur.t !== "done" && (cur.t === "contact" || card.scrollHeight > card.clientHeight + 1)) stage.classList.add("j-long");
   if (window.matchMedia && window.matchMedia(FLOWQ).matches) { var r = stage.getBoundingClientRect(); if (r.top < 0 && !stage.hasAttribute("inert")) window.scrollTo({ top: window.pageYOffset + r.top - 56, behavior: reduceMotion || r.bottom <= 0 ? "auto" : "smooth" }); }
 }
 function focusHeading() { var h = card.querySelector("[data-focus]"); if (h) { try { h.focus({ preventScroll: true }); } catch (e) { h.focus(); } } }
@@ -409,7 +421,7 @@ function render(keepFocus) {
 
 function renderIntro() {
   setCard(topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>Where does your organization stand on technology and AI?</h2>' +
-    '<p class="j-sub">About 25 short questions on your accounts, data and AI use. About 8 minutes. Each answer lights a star, and your report is emailed to you at the end.</p>' +
+    '<p class="j-sub">About 25 short questions on your accounts, data and AI use. About 8 minutes. After five quick questions about your organization, each answer lights a star. Your report is emailed to you at the end.</p>' +
     '<div class="j-row"><button type="button" class="j-solid" id="j-go">Begin</button></div>' +
     '<p class="j-fine">Your answers stay in this browser tab until you send them at the end. If you leave early, nothing is saved.</p>');
   $("j-go").onclick = begin;
@@ -467,7 +479,7 @@ function renderQuestion(keepFocus) {
     h += '</div><div class="j-row"><button type="button" class="j-solid" id="j-next"' + (multiPick.length ? "" : " disabled") + ">Continue</button></div>";
   } else {
     var codes = id === "A1" ? [["Y", "Yes"], ["N", "No"], ["S", "Not sure"]] : CODES;
-    h += '<div class="j-row j-ans">';
+    h += '<div class="j-row j-ans" role="group" aria-label="Your answer">';
     codes.forEach(function (cd) { h += '<button type="button" data-v="' + cd[0] + '"' + (prevPick === cd[0] ? ' aria-current="true"' : "") + ">" + cd[1] + "</button>"; });
     h += "</div>";
   }
@@ -492,7 +504,7 @@ function hideCard() { card.className = "j-card off"; }
 
 /** Moves to whatever comes after the current step. */
 function advance() {
-  if (cur.t === "i") clearCaption();
+  if (cur.t === "i") { clearCaption(); shootStar(); }
   history.push(cur.t === "i" ? { t: "i", i: cur.i } : { t: "q", id: cur.id });
   prevPick = null; multiPick = [];
   if (cur.t === "i" && cur.i < 4) {
@@ -545,7 +557,7 @@ function goContact() {
   flushCounts(false);
   if (plain) { render(); return; }
   hideCard();
-  fitView(flow() ? .5 : .15, flow() ? .66 : .26, 3.0, function () { render(); });
+  contactFit(3.0, function () { render(); });
 }
 
 function goBack() {
@@ -577,14 +589,14 @@ function goBack() {
 /* ---------------------------------------------------------------- contact, consent and the bot check */
 function field(id, label, type, val, auto) {
   var err = formErr[id];
-  return '<div class="j-field"><label for="j-' + id + '">' + label + '</label><input id="j-' + id + '" type="' + type + '" value="' + esc(val) + '" autocomplete="' + auto + '"' +
+  return '<div class="j-field"><label for="j-' + id + '">' + label + '</label><input id="j-' + id + '" type="' + type + '" value="' + esc(val) + '" autocomplete="' + auto + '"' + (type === "email" ? ' inputmode="email" autocapitalize="off" spellcheck="false"' : "") +
     (err ? ' aria-invalid="true" aria-describedby="j-' + id + '-err"' : "") + ' required>' + (err ? '<div class="j-err" id="j-' + id + '-err">' + esc(err) + "</div>" : "") + "</div>";
 }
 function renderContact(keepFocus) {
   var h = topBar() + (caption ? '<p class="j-mile">' + esc(caption.line) + "</p>" : "") + '<h2 class="j-qt" tabindex="-1" data-focus>Where should I send your report?</h2>' +
     '<form id="j-form" novalidate>' +
-    field("name", "Your name", "text", form.name, "name") +
-    field("email", "Email", "email", form.email, "email") +
+    '<div class="j-two-col">' + field("name", "Your name", "text", form.name, "name") +
+    field("email", "Email", "email", form.email, "email") + "</div>" +
     field("org", "Organization name", "text", form.org, "organization") +
     '<div class="hp" aria-hidden="true"><label for="j-website">Website</label><input id="j-website" type="text" tabindex="-1" autocomplete="off"></div>' +
     '<label class="chk j-consent"><input type="checkbox" id="j-consent"' + (form.consent ? " checked" : "") + (formErr.consent ? ' aria-invalid="true" aria-describedby="j-consent-err"' : "") + "><span>" + esc(CFG.CONSENT) +
@@ -594,7 +606,8 @@ function renderContact(keepFocus) {
     (formMsg ? '<div class="j-err j-formmsg" role="alert">' + formMsg + "</div>" : "") +
     '<div class="j-row"><button type="submit" class="j-solid" id="j-send">Send my report</button></div>' +
     '<p class="j-fine">Your report appears on this page and arrives by email with a PDF copy.</p></form>';
-  setCard(h, "tall");
+  setCard(h, "tall j-contact");
+  cap.className = "j-cap";
   function clearErr(k, el) { if (!formErr[k]) return; delete formErr[k]; el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); var m = $("j-" + k + "-err"); if (m) m.parentNode.removeChild(m); }
   ["name", "email", "org"].forEach(function (k) { $("j-" + k).oninput = function () { form[k] = this.value; clearErr(k, this); }; });
   $("j-consent").onchange = function () { form.consent = this.checked; if (this.checked) clearErr("consent", this); };
@@ -724,13 +737,13 @@ function mapKey() {
     rows += "<li><span>" + esc(groupLabel(gk)) + "</span><b>" + o + " of " + t + "</b></li>";
   });
   return '<ul class="j-key" aria-label="How to read the map"><li><i class="k-gold"></i>In place</li><li><i class="k-ring"></i>Partly in place</li><li><i class="k-amber"></i>Not yet in place</li></ul>' +
-    '<ul class="j-tally" aria-label="Stars lit in each constellation">' + rows + '<li class="j-all"><span>All stars lit</span><b>' + ok + " of " + tot + "</b></li></ul>";
+    '<ul class="j-tally" aria-label="Stars lit in each constellation">' + rows + '<li class="j-all"><span>Stars lit so far</span><b>' + ok + " of " + tot + "</b></li></ul>";
 }
 function renderDoneCard() {
   var rep = result.report;
   var html = '<div class="j-top"><span class="j-qn">Charted for ' + esc(form.org) + '</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your level: ' + esc(rep.level) + "</h2>" +
-    '<p class="j-sub">' + esc(rep.levelLine) + "</p>" + mapKey() +
-    '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free 20-minute call</a></div>';
+    '<p class="j-sub">' + esc(rep.levelLine) + "</p>" + (WORDS.careShort[rep.level] ? '<p class="j-care">' + WORDS.careShort[rep.level] + "</p>" : "") + mapKey() +
+    '<div class="j-row j-fin"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free 20-minute call</a></div>';
   setCard(html);
   c.setAttribute("aria-hidden", "false"); c.setAttribute("role", "img");
   c.setAttribute("aria-label", "Your constellation map, " + starIds.length + " stars. " + GROUPS.filter(function (gk) { return starGroup.indexOf(gk) >= 0; }).map(function (gk) {
@@ -755,6 +768,7 @@ function renderResults() {
     var js = $("journey-section"); js.parentNode.insertBefore(sec, js.nextSibling);
   }
   var h = '<div class="wrap"><div class="eyebrow">Your results</div><h2 id="results-heading" tabindex="-1">Your level: ' + esc(rep.level) + '</h2><p class="lede">' + esc(rep.levelLine) + "</p>";
+  if (WORDS.care[rep.level] && rep.gaps && rep.gaps.length) h += '<p class="res-care">' + WORDS.care[rep.level] + "</p>";
   h += '<p class="res-email" id="res-email">' + emailLine() + "</p>";
   if (resendToken && !resendUsed) h += '<details class="res-fix"' + (result.emailStatus === "failed" ? " open" : "") + '><summary>Wrong email address? Correct it</summary><form id="res-form" novalidate><label for="res-addr">Correct email address</label><input id="res-addr" type="email" autocomplete="email" value="' + esc(form.email) + '"><div class="j-err" id="res-err" role="alert"></div><button type="submit" class="btn">Send it there instead</button></form></details>';
   h += '<div class="grid g2 res-lines"><div class="card"><span class="tag">IT</span><h3>' + esc(rep.it.level) + "</h3><p class=\"muted\">" + esc(rep.it.line) + '</p></div><div class="card"><span class="tag">AI</span><h3>' + esc(rep.ai.level || "Not scored") + '</h3><p class="muted">' + esc(rep.ai.line) + "</p></div></div>";
@@ -765,16 +779,14 @@ function renderResults() {
   } else if (rep.noGaps) h += "<p>" + esc(rep.noGaps) + "</p>";
   var more = rep.remainingLine ? Number((rep.remainingLine.match(/found (\d+) more/) || [])[1] || 0) : 0;
   if (more > 0) {
-    var shown = Math.min(more, 8), lock = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>';
-    h += '<h3 class="res-h">' + more + " more " + (more === 1 ? "gap" : "gaps") + ' found</h3><div class="res-locked" aria-hidden="true">';
-    for (var k = 0; k < shown; k++) h += '<div class="res-lock">' + lock + "<span>" + esc(WORDS.locked) + "</span></div>";
-    if (more > shown) h += '<div class="res-lock res-lock-more">+' + (more - shown) + "</div>";
+    h += '<h3 class="res-h">' + more + " more " + (more === 1 ? "item" : "items") + ' for later</h3><div class="res-rest" aria-hidden="true">';
+    for (var k = 0; k < Math.min(more, 24); k++) h += "<i></i>";
     h += "</div>";
   }
   if (rep.remainingLine) h += '<p class="res-more">' + esc(rep.remainingLine) + "</p>";
   if (rep.roiLine) h += "<p>" + esc(rep.roiLine) + "</p>";
   var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
-  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + '</h3><div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + esc(WORDS.cta(top)) + "</a></div>";
+  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + "</h3>" + (top ? '<p class="res-first">We will start with ' + esc(top) + ".</p>" : "") + '<div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + WORDS.cta + "</a></div>";
   h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
   if (WORDS.proof.length) h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
   h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
@@ -812,10 +824,11 @@ if (window.__JWCA_TEST) window.__JWCA_TEST.api = {
 (function () {
   var t = document.getElementById("take"), h = document.getElementById("jhero"), st = document.getElementById("journey");
   if (!t || !h || !st) return;
+  var calm = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
   function go() {
     if (h.classList.contains("gone")) return;
     h.classList.add("gone"); st.removeAttribute("inert"); h.setAttribute("aria-hidden", "true");
-    var sec = document.getElementById("journey-section"); if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    var sec = document.getElementById("journey-section"); if (sec) sec.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
     setTimeout(function () { h.style.display = "none"; var b = document.getElementById("j-go"); if (b) b.focus({ preventScroll: true }); }, 900);
   }
   t.addEventListener("click", go);

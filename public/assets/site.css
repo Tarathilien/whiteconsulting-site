@@ -40,7 +40,7 @@ p{margin:0 0 14px}
 .menu .cta{background:var(--gold);color:#0B1426;padding:9px 16px;border-radius:9px;font-weight:600}
 .menu .cta:hover{background:var(--gold-hi);color:#0B1426}
 .burger{display:none;background:none;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
-@media(max-width:760px){
+@media(max-width:960px){
   .burger{display:block}
   .menu{display:none;position:absolute;left:0;right:0;top:68px;background:var(--bg);border-bottom:1px solid var(--line);flex-direction:column;align-items:flex-start;padding:14px 22px 20px;gap:14px}
   .menu.open{display:flex}
@@ -234,9 +234,9 @@ a.more::after{content:" \2192"}
 
 #ai-risk{scroll-margin-top:60px}
 
-@media(min-width:761px){.nav .wrap{gap:18px}.brand{white-space:nowrap;flex-shrink:0}}
-@media(max-width:760px){.nav .wrap{gap:10px}.brand{min-width:0}.burger{flex-shrink:0}}
-@media(min-width:761px) and (max-width:1000px){.menu{gap:15px}.menu a{font-size:15px}.menu .cta{padding:8px 12px}.brand{font-size:17px}}
+@media(min-width:961px){.nav .wrap{gap:18px}.brand{white-space:nowrap;flex-shrink:0}}
+@media(max-width:960px){.nav .wrap{gap:10px}.brand{min-width:0}.burger{flex-shrink:0}}
+@media(min-width:961px) and (max-width:1100px){.menu{gap:15px}.menu a{font-size:15px}.menu .cta{padding:8px 12px}.brand{font-size:17px}}
 
 /* ---------- unified assessment (layer 5) ---------- */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -348,3 +348,192 @@ html{overflow-anchor:none}
 .j-steps li.done::before{content:"\2713";border:0;background:none;color:#f1cd7c;font-size:13px;line-height:10px;text-align:center;font-weight:700}
 @keyframes jpulse{0%,100%{box-shadow:0 0 0 0 rgba(241,205,124,.6)}50%{box-shadow:0 0 0 6px rgba(241,205,124,0)}}
 @media(prefers-reduced-motion:reduce){.j-stage:not(.j-optin) .j-wait line{animation:none;stroke-dashoffset:0}.j-stage:not(.j-optin) .j-wait circle{animation:none;opacity:1}.j-stage:not(.j-optin) .j-steps li.now::before{animation:none}}
+
+
+/* ===================== Pre-launch review changes (T084) =====================
+   Each block is tagged with its item number in the review. Append to the end of site.css. */
+
+/* [1] Assessment cards never scroll inside themselves */
+#journey-section{scroll-margin-top:68px}
+.j-stage{min-height:clamp(520px,calc(100vh - 68px),780px)}
+.j-card,.j-card.tall{max-height:calc(100% - 36px)}
+.j-plain .j-card,.j-plain .j-card.tall{max-height:none}
+@media(min-width:621px){
+  .j-stage.j-done:not(.j-plain){min-height:clamp(640px,calc(100vh - 68px),780px)}
+  .j-stage.j-long:not(.j-plain):not(.j-done){min-height:0;padding:112px 0 18px}
+  .j-stage.j-long:not(.j-plain):not(.j-done) .j-card,
+  .j-stage.j-long:not(.j-plain):not(.j-done) .j-card.off{position:relative;left:auto;bottom:auto;transform:none;margin:0 auto;max-height:none;overflow:visible}
+}
+@media (min-width:900px) and (min-aspect-ratio:6/5){
+  .j-stage.j-done:not(.j-plain) .j-card,.j-stage.j-done:not(.j-plain) .j-card.off{max-height:calc(100% - 36px)}
+}
+
+/* [2] Results: a calm list in place of the padlocks */
+.res-sec{scroll-margin-top:68px}
+.res-care{margin:10px 0 0;font-weight:500}
+.res-rest{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 12px}
+.res-rest i{width:12px;height:12px;border-radius:50%;border:2px solid #f0a24a;opacity:.85}
+details.res-fix{border:0;padding:0;margin:-6px 0 20px}
+.res-fix summary{font-size:15px;font-weight:500;padding:6px 0}
+
+/* [3] Reveal: the finished card */
+.j-care{margin:-8px 0 14px;font-size:15px}
+.j-key .k-amber{width:12px;height:12px;background:transparent;border:2px solid #f0a24a;box-shadow:none;margin:0 2px}
+.j-row a{display:flex;align-items:center;justify-content:center}
+@media(max-width:620px){.j-row.j-fin{flex-direction:column}.j-row.j-fin a{flex:0 0 auto}}
+
+/* [4] Hover must not look like a chosen answer */
+.j-row button:hover,.j-row a:hover{background:rgba(212,168,75,.14);color:var(--gold-hi)}
+.j-row button:active{background:var(--gold);color:#0B1426}
+.j-row .j-solid:hover{background:var(--gold-hi);color:#0B1426}
+.j-row button[disabled]:hover{background:transparent;color:var(--gold)}
+
+/* [5] Navigation (the four existing nav breakpoints also move from 760/761/1000 to 960/961/1100) */
+.menu .m-only{display:none}
+@media(max-width:960px){
+  .menu .m-only{display:block}
+  .menu{gap:0;padding:8px 22px 16px}
+  .menu a{display:block;width:100%;padding:12px 0}
+  .menu .cta{display:inline-block;width:auto;margin-top:8px;padding:12px 18px}
+}
+
+/* [6] Booking card on the results page */
+.res-first{margin:0 0 12px;color:var(--muted)}
+
+/* [7] Home hero */
+.hero .wrap{width:100%}
+.trust{margin-top:22px;max-width:44em}
+.trust+.trust{margin-top:6px}
+.sky-fx{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.sky-fx i{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;box-shadow:0 0 6px 1px rgba(255,255,255,.7);opacity:.15;animation:tw 4.5s ease-in-out infinite}
+.sky-fx i:nth-child(1){left:52%;top:9%}
+.sky-fx i:nth-child(2){left:63%;top:22%;animation-delay:-1.3s;animation-duration:5.5s}
+.sky-fx i:nth-child(3){left:71%;top:6%;animation-delay:-2.6s}
+.sky-fx i:nth-child(4){left:90%;top:30%;animation-delay:-.7s;animation-duration:6s}
+.sky-fx i:nth-child(5){left:96%;top:5%;animation-delay:-3.4s}
+.sky-fx i:nth-child(6){left:40%;top:5%;animation-delay:-2s;animation-duration:5s}
+.sky-fx b{position:absolute;left:66%;top:5%;width:110px;height:1.5px;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,0),#fff);opacity:0;transform:rotate(155deg);animation:shoot 1.1s ease-out 2.2s 1 both}
+@keyframes tw{0%,100%{opacity:.15;transform:scale(.8)}50%{opacity:.95;transform:scale(1.15)}}
+@keyframes shoot{0%{opacity:0;transform:rotate(155deg) translateX(0)}15%{opacity:1}100%{opacity:0;transform:rotate(155deg) translateX(260px)}}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.j-hero .wrap>*,.page-hero .wrap>*{animation:rise .6s ease both}
+.j-hero .wrap>:nth-child(2),.page-hero .wrap>:nth-child(2){animation-delay:.07s}
+.j-hero .wrap>:nth-child(3),.page-hero .wrap>:nth-child(3){animation-delay:.14s}
+.j-hero .wrap>:nth-child(4),.page-hero .wrap>:nth-child(4){animation-delay:.21s}
+.j-hero .wrap>:nth-child(n+5){animation-delay:.28s}
+
+/* [8] Services: flip cards sized by their content, and a next step */
+.flip{display:flex;height:auto}
+.flip .in{flex:1;display:grid;height:auto;min-height:150px}
+.flip .f{position:relative;inset:auto;grid-area:1/1}
+.flip .tp{color:var(--gold);font-weight:600;font-size:14px}
+.flip .tp::before{content:"\21BB";display:inline-block;margin-right:.45em}
+@media(hover:hover){.flip:hover .in{transform:rotateY(8deg)}.flip.on:hover .in{transform:rotateY(172deg)}}
+.bridge{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 24px;margin-top:22px;padding:18px 22px;border:1px solid var(--line);border-radius:16px;background:rgba(20,35,60,.6)}
+.bridge p{margin:0;max-width:40em}
+
+/* [9] Motion and texture shared by every page */
+.btn{transition:background-color .15s ease,transform .15s ease,box-shadow .15s ease}
+@media(hover:hover){.btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(212,168,75,.22)}.btn.ghost:hover{box-shadow:none}}
+.btn:active{transform:translateY(0) scale(.98)}
+a.more::after{content:"\2192";display:inline-block;margin-left:.4em;transition:transform .15s ease}
+a.more:hover::after{transform:translateX(4px)}
+@media(min-width:961px){
+  .menu a:not(.cta){position:relative}
+  .menu a:not(.cta)::after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:2px;background:var(--gold);transform:scaleX(0);transform-origin:left;transition:transform .2s ease}
+  .menu a:not(.cta):hover::after,.menu a[aria-current="page"]::after{transform:scaleX(1)}
+}
+.js .rv{opacity:0;transform:translateY(14px);transition:opacity .5s ease,transform .5s ease;transition-delay:var(--d,0ms)}
+.js .rv.rv-in{opacity:1;transform:none}
+.page-hero{position:relative;overflow:hidden;background:radial-gradient(900px 360px at 88% -10%,rgba(212,168,75,.13),transparent 62%),radial-gradient(700px 320px at 6% 115%,rgba(70,90,170,.18),transparent 60%),linear-gradient(180deg,#0e1a31,var(--bg))}
+.page-hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.6;
+  background-image:radial-gradient(1.4px 1.4px at 22px 34px,#EAEEF5 50%,transparent 52%),radial-gradient(1px 1px at 140px 96px,#EAEEF5 50%,transparent 52%),radial-gradient(1.2px 1.2px at 260px 20px,#E2BC68 50%,transparent 52%),radial-gradient(1px 1px at 90px 170px,#EAEEF5 50%,transparent 52%),radial-gradient(1.6px 1.6px at 310px 150px,#EAEEF5 50%,transparent 52%);
+  background-size:340px 220px,290px 250px,410px 230px,370px 310px,470px 290px;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,transparent 40%,#000 72%);mask-image:linear-gradient(90deg,transparent 0,transparent 40%,#000 72%)}
+.page-hero .wrap{position:relative}
+.ph-w{position:absolute;right:max(40px,calc(50% - 520px));top:50%;width:min(300px,24vw);margin-top:-115px;pointer-events:none}
+.ph-w .hub{fill:#FFFFF0;stroke:#E2BC68;stroke-width:1.6}
+.ph-w polyline{fill:none;stroke:rgba(226,188,104,.6);stroke-width:1.2;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:phdraw 1.6s ease-out .3s forwards}
+.ph-w circle{fill:#f1cd7c;opacity:0;animation:phlit .5s ease-out forwards,phtw 5s ease-in-out 2.6s infinite}
+.ph-w circle:nth-of-type(1){animation-delay:.3s,2.6s}
+.ph-w circle:nth-of-type(2){animation-delay:.65s,3.4s}
+.ph-w circle:nth-of-type(3){animation-delay:1s,4.1s}
+.ph-w circle:nth-of-type(4){animation-delay:1.35s,2.9s}
+.ph-w circle:nth-of-type(5){animation-delay:1.7s,3.7s}
+@keyframes phdraw{to{stroke-dashoffset:0}}
+@keyframes phlit{from{opacity:0}to{opacity:1}}
+@keyframes phtw{0%,100%{opacity:1}50%{opacity:.45}}
+section.alt{background:radial-gradient(900px 300px at 10% 0,rgba(70,90,170,.10),transparent 70%),var(--bg2)}
+@media(max-width:1180px){.ph-w{display:none}}
+@media(max-width:900px){.page-hero::before{-webkit-mask-image:linear-gradient(180deg,#000 0,transparent 80px);mask-image:linear-gradient(180deg,#000 0,transparent 80px)}}
+
+/* [10] Phone layout */
+@media(max-width:960px){.brand{white-space:nowrap}}
+@media(max-width:420px){.brand{font-size:17px;gap:10px}.brand img{width:30px}}
+@media(max-width:375px){.brand{font-size:15.5px}}
+@media(max-width:335px){.brand{white-space:normal}}
+@media(max-width:520px){.btns .btn{flex:1 1 100%;text-align:center}}
+@media(max-width:620px){
+  section{padding:52px 0}.head{margin-bottom:24px}
+  .j-stage:not(.j-plain) #j-motion{position:absolute;right:6px;top:-52px;min-height:44px;padding:8px 14px;background:rgba(12,22,42,.8);border:1px solid var(--line);border-radius:999px;color:#d9e1ee;text-decoration:none;font-size:13px}
+}
+
+/* [11] Accessibility */
+:root{color-scheme:dark}
+p a:not(.btn),li a:not(.btn),.lede a,.small a{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+a.more{padding:10px 0;margin-top:4px}
+@media(max-width:960px){footer a{display:inline-block;padding:10px 0}}
+
+/* [14] Last step of the assessment */
+.j-stage:not(.j-plain) .j-card.j-contact .j-mile{display:block}
+@media(min-width:621px){.j-two-col{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}}
+
+/* [15] Myth and fact numbers */
+.mf .stat{display:block;font:700 46px/1 var(--serif);color:var(--gold);margin:2px 0 10px;letter-spacing:-.01em}
+.mf .stat small{font:600 13px/1 var(--sans);color:var(--muted);letter-spacing:.04em;text-transform:uppercase;margin-right:8px;vertical-align:middle}
+
+/* [16] AI page: the four steps as one path, one left edge */
+.path{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;position:relative;padding-top:34px}
+.path::before{content:"";position:absolute;left:8px;right:8px;top:9px;height:1.4px;background:linear-gradient(90deg,rgba(226,188,104,.85),rgba(226,188,104,.25))}
+.path .card{position:relative}
+.path .card::before{content:"";position:absolute;left:22px;top:-32px;width:14px;height:14px;border-radius:50%;background:#f1cd7c;box-shadow:0 0 0 4px var(--bg),0 0 14px 4px rgba(226,188,104,.55)}
+@media(max-width:900px){
+  .path{grid-template-columns:1fr;padding:0 0 0 30px}
+  .path::before{left:8px;right:auto;top:10px;bottom:10px;width:1.4px;height:auto;background:linear-gradient(180deg,rgba(226,188,104,.85),rgba(226,188,104,.25))}
+  .path .card::before{left:-29px;top:24px}
+}
+.inline-cta{margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.wrap.narrow{max-width:1120px}
+.wrap.narrow>*{max-width:716px}
+
+/* [17] Home repairs */
+.grid>.card{display:flex;flex-direction:column}
+.grid>.card>.btn,.grid>.card>a.more{margin-top:auto;align-self:flex-start}
+.card.plain h3{position:relative;padding-left:20px}
+.card.plain h3::before{content:"";position:absolute;left:0;top:.42em;width:8px;height:8px;background:var(--gold);transform:rotate(45deg)}
+
+/* [18] Privacy page headings */
+.legal h2{font-size:clamp(22px,2.6vw,28px);margin:40px 0 10px}
+.legal h2:first-child{margin-top:0}
+
+/* [19] Cheaper on old computers */
+.nav{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(11,20,38,.97)}
+.j-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(12,22,42,.94)}
+
+/* [20] 404: the missing star */
+.ph-w .gap{fill:none;stroke:rgba(226,188,104,.7);stroke-width:1.2;stroke-dasharray:3 3;opacity:1;animation:none}
+
+/* Reduced motion: every movement above has a still version */
+@media(prefers-reduced-motion:reduce){
+  .btn,a.more::after,.menu a::after{transition:none}.btn:hover{transform:none}
+  .sky-fx i{animation:none;opacity:.6}.sky-fx b{display:none}
+  .j-hero .wrap>*,.page-hero .wrap>*{animation:none}
+  .js .rv{opacity:1;transform:none;transition:none}
+  .ph-w polyline{animation:none;stroke-dashoffset:0}.ph-w circle{animation:none;opacity:1}
+  .flip:hover .in{transform:none}.flip.on:hover .in{transform:rotateY(180deg)}
+}
+
+/* [T084 build] Finished card buttons never break mid-label; print shows everything the scroll reveal hides */
+.j-row.j-fin{flex-wrap:wrap}.j-row.j-fin a{flex:1 1 auto;white-space:nowrap}
+@media print{.js .rv{opacity:1!important;transform:none!important}}
+@media (min-width:900px) and (min-aspect-ratio:6/5) and (max-height:760px){.j-stage.j-done:not(.j-plain) .j-card{padding:16px 20px}.j-stage.j-done .j-tally li{padding:3px 0}.j-stage.j-done .j-card .j-sub{margin-bottom:10px}}
