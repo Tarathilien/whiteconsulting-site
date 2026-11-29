@@ -160,35 +160,48 @@ function fly(to, dur, dip, seg, cb) {
 function focusOn(i) { return { x: S[i][0], y: S[i][1], z: STAR_Z }; }
 function good(code, id) { return code === "Y" || code === "P" || Array.isArray(code) || (id === "A1" && code === "N"); }
 function goodAt(i) { return good(starAns[i], starIds[i]); }
-/** Where the next star of a group goes: a flowing line that turns gently, stays near the group anchor and never crowds. */
-function placeStar(gk, prevIdx) {
-  var a = ANCHOR[gk];
-  if (prevIdx < 0) return [a[0], a[1]];
+/**
+ * Where the next star of a group goes, and which star it joins. Constellations branch like real ones:
+ * most stars continue the line, some fork from an earlier star, and any group of 4 or more has at least one fork.
+ * Returns { pos, parent }. Placement depends on the answers so far, so shapes differ by visitor.
+ */
+function placeStar(gk) {
+  var a = ANCHOR[gk], mine = [];
+  for (var j = 0; j < starIds.length; j++) if (starGroup[j] === gk) mine.push(j);
+  if (!mine.length) return { pos: [a[0], a[1]], parent: null };
   var x = 7; for (var k = 0; k < starIds.length; k++) x = (x * 31 + (k + 3) * (String(starAns[k]).length + 1)) % 9973;
   function r() { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }
-  r();
-  var p = S[prevIdx], pp = par[prevIdx] != null ? S[par[prevIdx]] : null;
-  var heading = pp ? Math.atan2(p[1] - pp[1], p[0] - pp[0]) : (r() * 6.283);
+  r(); r();
+  var kids = {}; mine.forEach(function (m) { if (par[m] != null) kids[par[m]] = (kids[par[m]] || 0) + 1; });
+  var hasFork = Object.keys(kids).some(function (k2) { return kids[k2] >= 2; });
+  var last = mine[mine.length - 1], parent = last;
+  var mustFork = mine.length >= 3 && !hasFork;
+  if (mustFork || (mine.length >= 2 && r() < .35)) {
+    var options = mine.slice(0, -1).filter(function (m) { return (kids[m] || 0) < 2; });
+    if (options.length) parent = options[Math.floor(r() * options.length)];
+  }
+  var cx = 0, cy = 0; mine.forEach(function (m) { cx += S[m][0]; cy += S[m][1]; }); cx /= mine.length; cy /= mine.length;
+  var p = S[parent], away = Math.atan2(p[1] - cy, p[0] - cx);
+  if (mine.length === 1) away = r() * 6.283;
   var best = null, bs = -1e9;
-  for (var t = 0; t < 40; t++) {
-    var ang = heading + (r() - .5) * 2.0, d = 85 + r() * 30, qx = p[0] + Math.cos(ang) * d, qy = p[1] + Math.sin(ang) * d;
-    var md = 1e9; for (var j = 0; j < S.length; j++) if (starGroup[j] === gk) md = Math.min(md, Math.hypot(S[j][0] - qx, S[j][1] - qy));
+  for (var t = 0; t < 60; t++) {
+    var ang = away + (r() - .5) * 2.4, d = 80 + r() * 34, qx = p[0] + Math.cos(ang) * d, qy = p[1] + Math.sin(ang) * d;
+    var md = 1e9; for (var j2 = 0; j2 < S.length; j2++) md = Math.min(md, Math.hypot(S[j2][0] - qx, S[j2][1] - qy));
     var far = Math.hypot(qx - a[0], qy - a[1]);
-    var sc = (md < 62 ? -1e6 : 0) - Math.max(0, far - GROUP_R) * 4 + r() * 20;
+    var sc = (md < 66 ? -1e6 : 0) - Math.max(0, far - GROUP_R) * 4 + md * .15 + r() * 20;
     if (sc > bs) { bs = sc; best = [Math.round(qx), Math.round(qy)]; }
   }
-  return best;
+  return { pos: best, parent: parent };
 }
 /** Shows the star for question id, adding it if needed, and flies to it. */
 function showStar(id, cb) {
   var i = starIds.indexOf(id);
   if (i < 0) {
-    var gk = groupOf(id), prev = -1;
-    for (var j = starIds.length - 1; j >= 0; j--) if (starGroup[j] === gk) { prev = j; break; }
+    var gk = groupOf(id), spot = placeStar(gk);
     i = starIds.length;
-    S.push(placeStar(gk, prev)); par.push(prev >= 0 ? prev : null); M.push(.5 + rnd() * .5);
+    S.push(spot.pos); par.push(spot.parent); M.push(.5 + rnd() * .5);
     starIds.push(id); starGroup.push(gk);
-    var newGroup = prev < 0;
+    var newGroup = spot.parent === null;
     if (i === 0) { fly(focusOn(0), 2.2, .5, null, cb); return; }
     fly(focusOn(i), newGroup ? 2.2 : 0.9, newGroup ? .8 : .15, i - 1, cb);
     return;
@@ -720,7 +733,7 @@ requestAnimationFrame(function (ts) { t0 = ts; last = ts; frame(ts); });
 
 /* test hook for the local test runner only */
 if (window.__JWCA_TEST) window.__JWCA_TEST.api = {
-  state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, starGroup: starGroup, S: S, plain: plain, result: result }; },
+  state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, starGroup: starGroup, S: S, par: par, plain: plain, result: result }; },
   styles: function () { var now = performance.now() / 1000; return starIds.map(function (id, n) { return starStyle(n, now); }); }
 };
 })();
