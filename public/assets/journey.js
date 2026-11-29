@@ -21,7 +21,8 @@ var CFG = {
 var WORDS = {
   cta: function (label) { return label ? "Book a free 20-minute call about " + label : "Book a free 20-minute call"; },
   meeting: ["20 minutes on Google Meet, at a time you pick.", "We go through your top gaps together, and you leave with a clear first step.", "No obligation. If a package would help, I will tell you what it covers and what it costs."],
-  proof: ["Habitat for Humanity of Greater Jonesboro: email was down for 6 weeks, restored in 5 days.", "Agape House of Paragould: months without access to their domain and Google Workspace, restored in under two weeks."],
+  /* Client results, shown under "Recent work" only with written permission from each client. Empty until permission is in hand. */
+  proof: [],
   locked: "Reviewed in the Business Health Check",
   launch: "Charting your constellation. First stop: the basics that keep you in control.",
   itDone: "IT foundations charted. Next: how your team uses AI.",
@@ -775,7 +776,7 @@ function renderResults() {
   var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
   h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + '</h3><div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + esc(WORDS.cta(top)) + "</a></div>";
   h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
-  h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
+  if (WORDS.proof.length) h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
   h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
   h += '<p class="small">' + esc(rep.aiStatement) + " " + esc(rep.disclaimer) + "</p></div>";
   sec.innerHTML = h;
