@@ -70,6 +70,8 @@ var revealT0 = 0, labelA = 0;
 /* ---------------------------------------------------------------- DOM */
 var reduceMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 var plain = reduceMotion;
+/** Why the plain view is on ("rm" = the device asks for reduced motion, "auto" = the device was too slow), and how many cards still show the note. */
+var plainWhy = reduceMotion ? "rm" : "", noteLeft = reduceMotion ? 2 : 0;
 var c = document.createElement("canvas"); c.className = "j-sky"; c.setAttribute("aria-hidden", "true"); stage.appendChild(c);
 var live = document.createElement("div"); live.className = "sr-only"; live.setAttribute("aria-live", "polite"); live.setAttribute("role", "status"); stage.appendChild(live);
 var cap = document.createElement("div"); cap.className = "j-cap"; cap.setAttribute("aria-hidden", "true"); stage.appendChild(cap);
@@ -365,7 +367,7 @@ function setPlain(on, auto) {
     else if (cur.t === "done") doneFit(.01, null);
   }
   if (pending) pending(); else render(true);
-  if (auto) announce("Switched to the plain view to keep things quick on this device.");
+  if (auto) { plainWhy = "auto"; noteLeft = 1; announce("Switched to the plain view to keep things quick on this device."); }
 }
 
 /* ---------------------------------------------------------------- rendering */
@@ -376,18 +378,20 @@ function topBar() {
   else h += "Free assessment";
   h += "</span><span class=\"j-tools\">";
   if (history.length && (cur.t === "i" || cur.t === "q" || cur.t === "contact")) h += '<button type="button" class="j-link" id="j-back">Back</button>';
-  if (!reduceMotion && cur.t !== "sending") h += '<button type="button" class="j-link" id="j-motion">' + (plain ? "Show the stars" : "Skip the animation") + "</button>";
-  return h + "</span></div>";
+  if (cur.t !== "sending") h += '<button type="button" class="j-link" id="j-motion">' + (plain ? "Show the stars" : "Skip the animation") + "</button>";
+  h += "</span></div>";
+  if (plain && noteLeft > 0 && plainWhy) { noteLeft--; h += '<p class="j-note">' + (plainWhy === "rm" ? "The star map is off because this device is set to reduce motion. Choose Show the stars to turn it on." : "The star map was switched off to keep things quick on this device. Choose Show the stars to turn it back on.") + "</p>"; }
+  return h;
 }
 function bindTop() {
   var b = $("j-back"); if (b) b.onclick = goBack;
-  var m = $("j-motion"); if (m) m.onclick = function () { setPlain(!plain, false); };
+  var m = $("j-motion"); if (m) m.onclick = function () { noteLeft = 0; if (plain && reduceMotion) stage.classList.add("j-optin"); setPlain(!plain, false); };
 }
 function setCard(html, cls) {
   card.className = "j-card" + (cls ? " " + cls : "");
   card.innerHTML = html;
   bindTop();
-  if (flow()) { var r = stage.getBoundingClientRect(); if (r.top < 0 && !stage.hasAttribute("inert")) window.scrollTo({ top: window.pageYOffset + r.top - 56, behavior: reduceMotion || r.bottom <= 0 ? "auto" : "smooth" }); }
+  if (window.matchMedia && window.matchMedia(FLOWQ).matches) { var r = stage.getBoundingClientRect(); if (r.top < 0 && !stage.hasAttribute("inert")) window.scrollTo({ top: window.pageYOffset + r.top - 56, behavior: reduceMotion || r.bottom <= 0 ? "auto" : "smooth" }); }
 }
 function focusHeading() { var h = card.querySelector("[data-focus]"); if (h) { try { h.focus({ preventScroll: true }); } catch (e) { h.focus(); } } }
 
@@ -673,10 +677,18 @@ var sendTimer = null;
 function renderSending() {
   clearCaption();
   var steps = ["Scoring your answers", "Writing your report", "Building your PDF copy", "Sending your email"], k = 0;
-  setCard('<div class="j-top"><span class="j-qn">Preparing your report</span></div><h2 class="j-qt" tabindex="-1" data-focus><span id="j-step">' + steps[0] + '</span><span class="j-dots" aria-hidden="true">...</span></h2><p class="j-sub">This usually takes 10 to 30 seconds. Please keep this page open.</p>');
+  var list = steps.map(function (t, n) { return '<li class="' + (n ? "" : "now") + '">' + t + "</li>"; }).join("");
+  setCard('<div class="j-top"><span class="j-qn">Preparing your report</span></div>' + waitArt() + '<h2 class="j-qt" tabindex="-1" data-focus>Putting your report together</h2><p class="j-sub">This usually takes 10 to 30 seconds. Please keep this page open.</p><ol class="j-steps" id="j-steps" aria-label="Progress">' + list + "</ol>");
   focusHeading(); announce("Preparing your report. This usually takes 10 to 30 seconds.");
   clearInterval(sendTimer);
-  sendTimer = setInterval(function () { if (cur.t !== "sending") { clearInterval(sendTimer); return; } k = Math.min(k + 1, steps.length - 1); var s = $("j-step"); if (s) s.textContent = steps[k]; }, 5000);
+  sendTimer = setInterval(function () { if (cur.t !== "sending") { clearInterval(sendTimer); return; } k = Math.min(k + 1, steps.length - 1); var li = card.querySelectorAll("#j-steps li"); for (var n = 0; n < li.length; n++) li[n].className = n < k ? "done" : n === k ? "now" : ""; }, 5000);
+}
+/** A small constellation that draws itself on a loop while the report is prepared. Decorative only. */
+function waitArt() {
+  var P = [[18, 62], [56, 30], [94, 58], [132, 22], [170, 52], [208, 28], [226, 76]], h = '<div class="j-wait" aria-hidden="true"><svg viewBox="0 0 244 96" focusable="false">';
+  for (var i = 0; i < P.length - 1; i++) h += '<line pathLength="1" x1="' + P[i][0] + '" y1="' + P[i][1] + '" x2="' + P[i + 1][0] + '" y2="' + P[i + 1][1] + '" style="animation-delay:' + (i * .45).toFixed(2) + 's"/>';
+  for (var j = 0; j < P.length; j++) h += '<circle cx="' + P[j][0] + '" cy="' + P[j][1] + '" r="4" style="animation-delay:' + (j ? (j - 1) * .45 + .6 : 0).toFixed(2) + 's"/>';
+  return h + "</svg></div>";
 }
 var errInfo = { kind: "", msg: "" };
 function showError(kind, msg) { clearInterval(sendTimer); tsToken = ""; errInfo = { kind: kind, msg: msg || "" }; cur = { t: "error" }; render(); }

@@ -330,3 +330,21 @@ a.more::after{content:" \2192"}
 @media(max-width:620px){.j-tally{margin-bottom:12px;font-size:13.5px}.j-tally li:not(.j-all){display:none}.j-tally .j-all{padding:2px 0 0}.j-key{font-size:12.5px;margin-bottom:8px}}
 
 html{overflow-anchor:none}
+
+/* note when the star map is off, and the waiting animation while the report is prepared */
+.j-note{font-size:14px;color:var(--muted);margin:-4px 0 14px;padding:8px 12px;border-left:3px solid var(--gold);background:rgba(226,188,104,.06);border-radius:4px}
+.j-wait{margin:2px 0 12px}
+.j-wait svg{display:block;width:min(260px,100%);height:auto}
+.j-wait line{stroke:#E2BC68;stroke-width:1.6;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;animation:jdraw 5.2s ease-in-out infinite}
+.j-wait circle{fill:#f1cd7c;opacity:.25;transform-box:fill-box;transform-origin:center;animation:jlit 5.2s ease-in-out infinite}
+@keyframes jdraw{0%{stroke-dashoffset:1;opacity:.9}14%{stroke-dashoffset:0;opacity:.9}74%{stroke-dashoffset:0;opacity:.9}90%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes jlit{0%{opacity:.25;transform:scale(.7);filter:none}10%{opacity:1;transform:scale(1.35);filter:drop-shadow(0 0 5px rgba(241,205,124,.95))}20%,74%{opacity:1;transform:scale(1);filter:drop-shadow(0 0 3px rgba(241,205,124,.7))}90%,100%{opacity:.25;transform:scale(.7);filter:none}}
+.j-steps{list-style:none;padding:0;margin:0;font-size:14.5px;color:var(--muted)}
+.j-steps li{display:flex;align-items:center;gap:10px;padding:4px 0}
+.j-steps li::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;border:1.5px solid rgba(255,255,255,.3)}
+.j-steps li.now{color:var(--gold-hi)}
+.j-steps li.now::before{border-color:#f1cd7c;background:#f1cd7c;animation:jpulse 1.4s ease-in-out infinite}
+.j-steps li.done{color:var(--text,#EAEEF5)}
+.j-steps li.done::before{content:"\2713";border:0;background:none;color:#f1cd7c;font-size:13px;line-height:10px;text-align:center;font-weight:700}
+@keyframes jpulse{0%,100%{box-shadow:0 0 0 0 rgba(241,205,124,.6)}50%{box-shadow:0 0 0 6px rgba(241,205,124,0)}}
+@media(prefers-reduced-motion:reduce){.j-stage:not(.j-optin) .j-wait line{animation:none;stroke-dashoffset:0}.j-stage:not(.j-optin) .j-wait circle{animation:none;opacity:1}.j-stage:not(.j-optin) .j-steps li.now::before{animation:none}}
