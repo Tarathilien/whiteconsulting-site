@@ -285,7 +285,7 @@ a.more::after{content:" \2192"}
 .res-more{margin:18px 0}
 .res-next{margin:26px 0 18px}
 @media(prefers-reduced-motion:reduce){.j-card{transition:none}}
-@media(max-width:620px){.j-card{max-height:60%;padding:16px 16px}.j-card.tall{max-height:80%}.j-qt{font-size:19px;margin-bottom:12px}.j-ans{gap:8px}.j-ans button{min-width:0;flex:1 1 calc(50% - 8px);padding:11px 8px}.j-top .j-qn{font-size:11px}}
+@media(max-width:620px){.j-stage:not(.j-plain){min-height:0;padding-top:clamp(250px,40vh,340px);padding-bottom:18px}.j-stage:not(.j-plain) .j-sky{inset:auto;top:0;left:0;height:clamp(250px,40vh,340px)}.j-stage:not(.j-plain) .j-card,.j-stage:not(.j-plain) .j-card.off,.j-stage:not(.j-plain) .j-card.tall{position:relative;left:auto;bottom:auto;transform:none;max-height:none;overflow:visible;margin:0 auto}.j-stage:not(.j-plain) .j-card.off{transform:translateY(12px)}.j-card{padding:16px 16px}.j-qt{font-size:19px;margin-bottom:12px}.j-ans{gap:8px}.j-ans button{min-width:0;flex:1 1 calc(50% - 8px);padding:11px 8px}.j-top .j-qn{font-size:11px}}
 
 
 /* ---------- assessment upgrades: milestones, results booking, locked gaps ---------- */
@@ -328,3 +328,5 @@ a.more::after{content:" \2192"}
 .j-tally b{font-weight:600;color:var(--text,#EAEEF5);white-space:nowrap}
 .j-tally .j-all{border-bottom:0;padding-top:8px;color:var(--gold);font-weight:600}.j-tally .j-all b{color:var(--gold)}
 @media(max-width:620px){.j-tally{margin-bottom:12px;font-size:13.5px}.j-tally li:not(.j-all){display:none}.j-tally .j-all{padding:2px 0 0}.j-key{font-size:12.5px;margin-bottom:8px}}
+
+html{overflow-anchor:none}
