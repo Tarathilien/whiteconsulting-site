@@ -65,7 +65,7 @@ var tsToken = "", tsAt = 0, tsWidget = null, tsState = "idle";
 var resendToken = "", resendUsed = false;
 var result = null;
 var caption = null;      // {line, fact} shown above the next question
-var revealT0 = 0, otherA = 0, others = [];
+var revealT0 = 0, labelA = 0;
 
 /* ---------------------------------------------------------------- DOM */
 var reduceMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -110,88 +110,122 @@ function estimateTotal() {
 }
 function stepNumber() { return history.length + 1; }
 
-/* ---------------------------------------------------------------- the sky (canvas) */
-var S = [], par = [], M = [], lines = [], B = [], X = [], starIds = [], starAns = [];
-var cam = { x: 0, y: 0, z: 1.25 }, anim = null, layers = [], seed = 11, px = 0, py = 0, fin = false, bF = 0, webT = 0, slow = 0, t0 = 0, last = 0;
+/* ---------------------------------------------------------------- the sky (canvas): a constellation atlas
+   One constellation per section (IT, AI, compliance, sensitive data), each a flowing line of stars.
+   Stars stay a neutral white while the visitor answers; colors are revealed only at the end. */
+var S = [], par = [], M = [], lines = [], starIds = [], starAns = [], starGroup = [];
+var cam = { x: 0, y: 0, z: 1.25 }, anim = null, layers = [], seed = 11, px = 0, py = 0, slow = 0, t0 = 0, last = 0;
+var neb = null;                                    // pre-drawn nebula and distant galaxies
+var GROUPS = ["it", "ai", "comp", "addon"];
+var ANCHOR = { it: [0, 0], ai: [720, -70], comp: [70, 560], addon: [780, 510] };
+var GROUP_R = 230, STAR_Z = 2.6;
+function groupLabel(gk) {
+  if (gk === "it") return "IT foundations";
+  if (gk === "ai") return "AI use";
+  if (gk === "comp") return intake.org === "business" ? "Customer data" : "Funders and audits";
+  return "Sensitive information";
+}
+function groupOf(id) { var m = E.q(id).module; return m === "nonprofit" || m === "business" ? "comp" : m; }
 function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-function size() { W = stage.clientWidth || 600; H = stage.clientHeight || 600; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+function size() { W = stage.clientWidth || 600; H = stage.clientHeight || 600; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); buildNebula(); }
 function buildSky() { var n = [230, 170, 120], d = [.15, .4, .7], r = [.7, 1.1, 1.7]; for (var l = 0; l < 3; l++) { var a = []; for (var i = 0; i < n[l]; i++) a.push({ x: (rnd() - .5) * 5000, y: (rnd() - .5) * 3200, r: r[l] * (.6 + rnd() * .9), p: rnd() * 6.28 }); layers.push({ d: d[l], s: a }); } }
+/** Draws the nebula glow and a few distant galaxies once, on an offscreen canvas 1.6 times the stage. */
+function buildNebula() {
+  var nw = Math.round(W * 1.6), nh = Math.round(H * 1.6);
+  if (!nw || !nh) return;
+  var oc = document.createElement("canvas"); oc.width = nw; oc.height = nh;
+  var o = oc.getContext("2d"), s0 = 97;
+  function r() { s0 = (s0 * 16807) % 2147483647; return s0 / 2147483647; }
+  var cols = ["70,90,170", "120,70,150", "40,110,150", "150,110,60"];
+  for (var i = 0; i < 9; i++) {
+    var x = r() * nw, y = r() * nh, rad = (.18 + r() * .3) * Math.max(nw, nh), col = cols[i % cols.length];
+    var gr = o.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, "rgba(" + col + "," + (.10 + r() * .06) + ")"); gr.addColorStop(.5, "rgba(" + col + ",.04)"); gr.addColorStop(1, "rgba(" + col + ",0)");
+    o.fillStyle = gr; o.fillRect(0, 0, nw, nh);
+  }
+  for (var k = 0; k < 4; k++) {
+    var gx = r() * nw, gy = r() * nh, gw = 26 + r() * 40;
+    o.save(); o.translate(gx, gy); o.rotate(r() * 3.14); o.scale(1, .32 + r() * .2);
+    var gg = o.createRadialGradient(0, 0, 0, 0, 0, gw);
+    gg.addColorStop(0, "rgba(255,240,215,.55)"); gg.addColorStop(.25, "rgba(220,210,255,.18)"); gg.addColorStop(1, "rgba(200,200,255,0)");
+    o.fillStyle = gg; o.beginPath(); o.arc(0, 0, gw, 0, 6.283); o.fill(); o.restore();
+  }
+  neb = oc;
+}
 function ease(k) { return k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
 function fly(to, dur, dip, seg, cb) {
   if (plain) { cam.x = to.x; cam.y = to.y; cam.z = to.z; if (seg != null) lines[seg] = 1; anim = null; if (cb) cb(); return; }
   anim = { a: { x: cam.x, y: cam.y, z: cam.z }, b: to, t: 0, dur: dur, dip: dip, seg: seg, cb: cb };
 }
-function focusOn(i) { return { x: S[i][0], y: S[i][1], z: 3.1 }; }
+function focusOn(i) { return { x: S[i][0], y: S[i][1], z: STAR_Z }; }
 function good(code, id) { return code === "Y" || code === "P" || Array.isArray(code) || (id === "A1" && code === "N"); }
 function goodAt(i) { return good(starAns[i], starIds[i]); }
-function nextPos() {
-  var x = 7;
-  for (var k = 0; k < starAns.length; k++) x = (x * 31 + (goodAt(k) ? 1 : 2) * (k + 3)) % 9973;
+/** Where the next star of a group goes: a flowing line that turns gently, stays near the group anchor and never crowds. */
+function placeStar(gk, prevIdx) {
+  var a = ANCHOR[gk];
+  if (prevIdx < 0) return [a[0], a[1]];
+  var x = 7; for (var k = 0; k < starIds.length; k++) x = (x * 31 + (k + 3) * (String(starAns[k]).length + 1)) % 9973;
   function r() { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }
-  r(); r();
-  var lastGood = goodAt(starAns.length - 1);
-  var cx = 0, cy = 0; S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
-  var nx = 0, ny = 0, bs = -1e9;
-  for (var t = 0; t < 60; t++) {
-    var a2 = S[Math.floor(r() * S.length)], ang = r() * 6.283, d = 125 + r() * 120, qx = a2[0] + Math.cos(ang) * d, qy = a2[1] + Math.sin(ang) * d;
-    if (!lastGood) { qx += (qx - cx) * .12; qy += (qy - cy) * .12; }
-    var md = 1e9; for (var j = 0; j < S.length; j++) md = Math.min(md, Math.hypot(S[j][0] - qx, S[j][1] - qy));
-    var sc = (md < 115 ? -1e6 : 0) - Math.hypot(qx - cx, qy - cy) * .4 + r() * 40;
-    if (sc > bs) { bs = sc; nx = qx; ny = qy; }
+  r();
+  var p = S[prevIdx], pp = par[prevIdx] != null ? S[par[prevIdx]] : null;
+  var heading = pp ? Math.atan2(p[1] - pp[1], p[0] - pp[0]) : (r() * 6.283);
+  var best = null, bs = -1e9;
+  for (var t = 0; t < 40; t++) {
+    var ang = heading + (r() - .5) * 2.0, d = 85 + r() * 30, qx = p[0] + Math.cos(ang) * d, qy = p[1] + Math.sin(ang) * d;
+    var md = 1e9; for (var j = 0; j < S.length; j++) if (starGroup[j] === gk) md = Math.min(md, Math.hypot(S[j][0] - qx, S[j][1] - qy));
+    var far = Math.hypot(qx - a[0], qy - a[1]);
+    var sc = (md < 62 ? -1e6 : 0) - Math.max(0, far - GROUP_R) * 4 + r() * 20;
+    if (sc > bs) { bs = sc; best = [Math.round(qx), Math.round(qy)]; }
   }
-  var pj = 0, pd = 1e9; for (var j2 = 0; j2 < S.length; j2++) { var dd = Math.hypot(S[j2][0] - nx, S[j2][1] - ny); if (dd < pd) { pd = dd; pj = j2; } }
-  par[S.length] = pj; M[S.length] = .45 + r() * .55;
-  return [Math.round(nx), Math.round(ny)];
-}
-function addStub(i) {
-  var ok = goodAt(i);
-  var base = S[i + 1] ? Math.atan2(S[i + 1][1] - S[i][1], S[i + 1][0] - S[i][0]) : (par[i] != null ? Math.atan2(S[i][1] - S[par[i]][1], S[i][0] - S[par[i]][0]) : 0);
-  var x = (i * 53 + (ok ? 11 : 29) + Math.round(S[i][0])) % 97, side = x % 2 ? 1 : -1, off = 1.7 + (x % 7) * .1, L = (ok ? 55 : 85) + (x % 5) * 8, a = base + side * off;
-  B.push({ from: i, x: S[i][0] + Math.cos(a) * L, y: S[i][1] + Math.sin(a) * L, t0: performance.now() / 1000, dim: ok });
+  return best;
 }
 /** Shows the star for question id, adding it if needed, and flies to it. */
 function showStar(id, cb) {
   var i = starIds.indexOf(id);
   if (i < 0) {
+    var gk = groupOf(id), prev = -1;
+    for (var j = starIds.length - 1; j >= 0; j--) if (starGroup[j] === gk) { prev = j; break; }
     i = starIds.length;
-    starIds.push(id);
-    if (i === 0) { S = [[0, 0]]; par = [null]; M = [.85]; fly(focusOn(0), 2.2, .5, null, cb); return; }
-    S.push(nextPos());
-    B = B.filter(function (b) { return b.from !== i - 1; });
-    addStub(i - 1);
-    fly(focusOn(i), 2.0, 1.0, i - 1, cb);
+    S.push(placeStar(gk, prev)); par.push(prev >= 0 ? prev : null); M.push(.5 + rnd() * .5);
+    starIds.push(id); starGroup.push(gk);
+    var newGroup = prev < 0;
+    if (i === 0) { fly(focusOn(0), 2.2, .5, null, cb); return; }
+    fly(focusOn(i), newGroup ? 2.2 : 0.9, newGroup ? .8 : .15, i - 1, cb);
     return;
   }
-  fly(focusOn(i), 1.2, .2, null, cb);
+  fly(focusOn(i), .8, .1, null, cb);
 }
-/** Removes stars after index keep-1 (used by Back). */
+/** Removes stars from index keep on (used by Back). */
 function trimStars(keep) {
-  starIds.length = keep; starAns.length = keep; S.length = keep; par.length = keep; M.length = keep;
+  starIds.length = keep; starAns.length = keep; starGroup.length = keep; S.length = keep; par.length = keep; M.length = keep;
   lines.length = Math.max(0, keep - 1);
-  B = B.filter(function (b) { return b.from < keep - 1; });
 }
-function fitView(centerFrac, heightFrac, dur, cb) {
+function bbox() {
+  var b = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 };
+  S.forEach(function (p) { b.x0 = Math.min(b.x0, p[0]); b.x1 = Math.max(b.x1, p[0]); b.y0 = Math.min(b.y0, p[1]); b.y1 = Math.max(b.y1, p[1]); });
+  return b;
+}
+function fitView(centerFrac, heightFrac, dur, cb, widthFrac) {
   if (!S.length) { if (cb) cb(); return; }
-  var mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
-  S.forEach(function (p) { mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
-  var hw = (mxx - mnx) / 2 + 90, hh = (mxy - mny) / 2 + 60;
-  var z = Math.min(W * .45 / hw, H * heightFrac / 2 / hh, 2.2);
-  var ay = H * .34;
-  fly({ x: (mnx + mxx) / 2, y: (mny + mxy) / 2 + (ay - H * centerFrac) / z, z: z }, dur, 0, null, cb);
-}
-function closeLoop() {
-  var pairs = [];
-  for (var i = 0; i < S.length; i++) for (var j = i + 1; j < S.length; j++) if (par[j] !== i && par[i] !== j) pairs.push([i, j, Math.hypot(S[i][0] - S[j][0], S[i][1] - S[j][1])]);
-  pairs.sort(function (a, b) { return a[2] - b[2]; });
-  X = pairs.slice(0, 1); fin = true;
+  var b = bbox(), hw = (b.x1 - b.x0) / 2 + 110, hh = (b.y1 - b.y0) / 2 + 80;
+  var z = Math.min(W * (widthFrac || .46) / hw, H * heightFrac / 2 / hh, 2.2);
+  fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + (H * .34 - H * centerFrac) / z, z: z }, dur, 0, null, cb);
 }
 function glow(x, y, r, col, a) { var gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col.replace("A", a)); gr.addColorStop(1, col.replace("A", 0)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); }
+/** The color a star shows. Neutral until the reveal reaches it. */
+function starStyle(n, now) {
+  var code = starAns[n];
+  if (code === undefined) return "open";
+  if (!revealT0 || now - revealT0 - n * .09 < 0) return "neutral";
+  if (good(code, starIds[n])) return code === "P" ? "ring" : "gold";
+  return "amber";
+}
 function frame(ts) {
   requestAnimationFrame(frame);
   if (plain || document.hidden || !inView || stage.hasAttribute("inert")) { last = ts; return; }
   var raw = (ts - last) / 1000 || 0;
   if (anim) { if (raw > .06) { slow++; if (slow > 25) { setPlain(true, true); return; } } else if (slow > 0) slow -= .25; }
-  var dt = Math.min(.05, raw); last = ts; var t = (ts - t0) / 1000;
+  var dt = Math.min(.05, raw); last = ts; var t = (ts - t0) / 1000, now = ts / 1000;
   if (anim) {
     anim.t += dt / anim.dur; var k = Math.min(1, anim.t), e = ease(k);
     cam.x = anim.a.x + (anim.b.x - anim.a.x) * e; cam.y = anim.a.y + (anim.b.y - anim.a.y) * e;
@@ -199,10 +233,9 @@ function frame(ts) {
     if (anim.seg != null) lines[anim.seg] = e;
     if (k >= 1) { if (anim.seg != null) lines[anim.seg] = 1; var cb = anim.cb; anim = null; if (cb) cb(); }
   }
-  bF = fin ? Math.min(1, bF + dt / 1.4) : Math.max(0, bF - dt / 0.6);
-  webT = fin ? Math.min(1, webT + dt / 2.8) : 0;
   var ay = H * .34, ax = W / 2;
   var gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#050a17"); gr.addColorStop(1, "#0f1c38"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  if (neb) { var nx = -W * .3 - ((cam.x * .04) % (W * .3)), ny = -H * .3 - ((cam.y * .04) % (H * .3)); g.drawImage(neb, nx, ny, W * 1.6, H * 1.6); }
   var warp = anim && anim.warp ? Math.sin(Math.PI * Math.min(1, anim.t)) : 0;
   for (var l = 0; l < 3; l++) {
     var Ly = layers[l], sc = Math.max(.25, 1 + (cam.z - 1) * Ly.d); g.fillStyle = "#fff";
@@ -217,41 +250,46 @@ function frame(ts) {
   }
   g.globalAlpha = 1; var z = cam.z;
   function P(i) { return [ax + (S[i][0] - cam.x) * z, ay + (S[i][1] - cam.y) * z]; }
-  g.lineWidth = 1.6;
-  for (var j = 1; j < S.length; j++) { var p = lines[j - 1] || 0; if (p <= 0 || par[j] == null) continue; var a = P(par[j]), b = P(j); g.strokeStyle = "rgba(226,188,104,.85)"; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p); g.stroke(); }
+  // lines inside each constellation
+  g.lineWidth = 1.4;
+  for (var j = 1; j < S.length; j++) {
+    var p = lines[j - 1] || 0; if (p <= 0 || par[j] == null) continue;
+    var a = P(par[j]), b = P(j);
+    g.strokeStyle = revealT0 ? "rgba(226,188,104,.8)" : "rgba(225,232,245,.55)";
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p); g.stroke();
+  }
   g.lineWidth = 1;
-  if (webT > 0) { g.strokeStyle = "rgba(226,188,104," + (.7 * webT) + ")"; for (var q = 0; q < X.length; q++) { var a3 = P(X[q][0]), b3 = P(X[q][1]); g.beginPath(); g.moveTo(a3[0], a3[1]); g.lineTo(a3[0] + (b3[0] - a3[0]) * webT, a3[1] + (b3[1] - a3[1]) * webT); g.stroke(); } }
-  var now = ts / 1000;
-  for (var m = 0; m < B.length; m++) {
-    var bb = B[m], al = Math.min(1, Math.max(0, (now - bb.t0) / 1.4)) * (1 - bF); if (al <= 0 || !S[bb.from]) continue;
-    var a4 = P(bb.from), bx = ax + (bb.x - cam.x) * z, by = ay + (bb.y - cam.y) * z;
-    g.globalAlpha = (bb.dim ? .32 : .65) * al; g.strokeStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(a4[0], a4[1]); g.lineTo(a4[0] + (bx - a4[0]) * al, a4[1] + (by - a4[1]) * al); g.stroke();
-    g.globalAlpha = bb.dim ? al * .5 : al; glow(bx, by, Math.max(8, 2.2 * z * 3.5), "rgba(224,140,58,A)", .45 * al); g.fillStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.beginPath(); g.arc(bx, by, Math.max(1.8, 1.4 * z), 0, 6.283); g.fill(); g.globalAlpha = 1;
-  }
-  if (cur.t === "done" && others.length) {
-    otherA = Math.min(1, otherA + dt / 4);
-    others.forEach(function (pts) {
-      g.strokeStyle = "rgba(190,205,235," + (.18 * otherA) + ")"; g.lineWidth = 1;
-      pts.forEach(function (p, i) { if (i === 0) return; var a = pts[p[2]]; g.beginPath(); g.moveTo(ax + (a[0] - cam.x) * z, ay + (a[1] - cam.y) * z); g.lineTo(ax + (p[0] - cam.x) * z, ay + (p[1] - cam.y) * z); g.stroke(); });
-      pts.forEach(function (p) { g.globalAlpha = .55 * otherA; g.fillStyle = "#dfe7f7"; g.beginPath(); g.arc(ax + (p[0] - cam.x) * z, ay + (p[1] - cam.y) * z, 1.6, 0, 6.283); g.fill(); });
-      g.globalAlpha = 1;
-    });
-    if (form.org) {
-      var mxY = -1e9; S.forEach(function (p) { mxY = Math.max(mxY, p[1]); });
-      var cxl = 0; S.forEach(function (p) { cxl += p[0]; }); cxl /= S.length;
-      g.globalAlpha = otherA; g.fillStyle = "#E2BC68"; g.textAlign = "center"; g.font = "600 " + Math.round(Math.max(13, Math.min(17, W / 40))) + "px Fraunces, Georgia, serif";
-      g.fillText("Charted for " + form.org, ax + (cxl - cam.x) * z, ay + (mxY - cam.y) * z + 34); g.globalAlpha = 1;
-    }
-  }
+  // stars
   var curStar = cur.t === "q" ? starIds.indexOf(cur.id) : -1;
   for (var n = 0; n < S.length; n++) {
-    var qp = P(n), r = Math.max(2.2, Math.min(9, 2.2 * z)) * (.7 + .6 * (M[n] || .8)), code = starAns[n], vis = n === 0 ? 1 : (lines[n - 1] || 0);
-    if (revealT0) { var rk = now - revealT0 - n * .09; if (rk > 0 && rk < 1) r *= 1 + (goodAt(n) ? .9 : 1.7) * Math.sin(Math.PI * rk); }
+    var q = P(n), r = Math.max(2.2, Math.min(8, 2.2 * z)) * (.75 + .5 * (M[n] || .8)), vis = n === 0 ? 1 : (lines[n - 1] || 0);
     if (vis <= 0) continue; g.globalAlpha = vis;
-    if (code === undefined) { g.fillStyle = "#fff"; g.beginPath(); g.arc(qp[0], qp[1], r, 0, 6.283); g.fill(); if (n === curStar) glow(qp[0], qp[1], r * (7 + Math.sin(t * 3) * 1.2), "rgba(226,188,104,A)", .55); }
-    else if (code === "Y" || code === "N" && starIds[n] === "A1" || Array.isArray(code)) { glow(qp[0], qp[1], r * 6, "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(qp[0], qp[1], r * 1.15, 0, 6.283); g.fill(); }
-    else if (code === "P") { glow(qp[0], qp[1], r * 4.5, "rgba(226,188,104,A)", .45); g.strokeStyle = "#f1cd7c"; g.lineWidth = 1.6; g.beginPath(); g.arc(qp[0], qp[1], r * 1.5, 0, 6.283); g.stroke(); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(qp[0], qp[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
-    else { var pu = .75 + .25 * Math.sin(t * 3 + n); glow(qp[0], qp[1], r * 7 * pu, "rgba(224,140,58,A)", .6); g.strokeStyle = "#f0a24a"; g.lineWidth = 2; g.beginPath(); g.arc(qp[0], qp[1], r * 1.8 * pu, 0, 6.283); g.stroke(); g.fillStyle = "#f0a24a"; g.beginPath(); g.arc(qp[0], qp[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    var st = starStyle(n, now);
+    if (revealT0) { var rk = now - revealT0 - n * .09; if (rk > 0 && rk < 1) r *= 1 + (st === "amber" ? 1.7 : .9) * Math.sin(Math.PI * rk); }
+    if (st === "open") { g.fillStyle = "#fff"; g.beginPath(); g.arc(q[0], q[1], r, 0, 6.283); g.fill(); if (n === curStar) glow(q[0], q[1], r * (7 + Math.sin(t * 3) * 1.2), "rgba(226,188,104,A)", .55); }
+    else if (st === "neutral") { glow(q[0], q[1], r * 4.5, "rgba(235,238,250,A)", .35); g.fillStyle = "#f4f1e6"; g.beginPath(); g.arc(q[0], q[1], r, 0, 6.283); g.fill(); }
+    else if (st === "gold") { glow(q[0], q[1], r * 6, "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(q[0], q[1], r * 1.15, 0, 6.283); g.fill(); }
+    else if (st === "ring") { glow(q[0], q[1], r * 4.5, "rgba(226,188,104,A)", .45); g.strokeStyle = "#f1cd7c"; g.lineWidth = 1.6; g.beginPath(); g.arc(q[0], q[1], r * 1.6, 0, 6.283); g.stroke(); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(q[0], q[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    else { var pu = .75 + .25 * Math.sin(t * 3 + n); glow(q[0], q[1], r * 7 * pu, "rgba(224,140,58,A)", .6); g.strokeStyle = "#f0a24a"; g.lineWidth = 2; g.beginPath(); g.arc(q[0], q[1], r * 1.8 * pu, 0, 6.283); g.stroke(); g.fillStyle = "#f0a24a"; g.beginPath(); g.arc(q[0], q[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    g.globalAlpha = 1;
+  }
+  // labels at the reveal
+  if (revealT0) {
+    labelA = Math.min(1, labelA + dt / 2.2);
+    g.textAlign = "center"; g.fillStyle = "#EAEEF5"; g.globalAlpha = labelA;
+    var fs = Math.round(Math.max(12, Math.min(16, W / 50)));
+    g.font = "600 " + fs + "px Inter, sans-serif";
+    GROUPS.forEach(function (gk) {
+      var idx = []; for (var m = 0; m < S.length; m++) if (starGroup[m] === gk) idx.push(m);
+      if (!idx.length) return;
+      var x0 = 1e9, x1 = -1e9, y1 = -1e9; idx.forEach(function (m) { x0 = Math.min(x0, S[m][0]); x1 = Math.max(x1, S[m][0]); y1 = Math.max(y1, S[m][1]); });
+      g.fillText(groupLabel(gk), ax + ((x0 + x1) / 2 - cam.x) * z, ay + (y1 - cam.y) * z + fs + 14);
+    });
+    if (form.org) {
+      var bb = bbox();
+      g.fillStyle = "#E2BC68"; g.font = "600 " + (fs + 3) + "px Fraunces, Georgia, serif";
+      g.fillText("Charted for " + form.org, ax + ((bb.x0 + bb.x1) / 2 - cam.x) * z, ay + (bb.y1 - cam.y) * z + fs * 2 + 34);
+    }
     g.globalAlpha = 1;
   }
 }
@@ -451,7 +489,6 @@ function goBack() {
   if (!history.length) return;
   clearCaption();
   if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) trimStars(i); }
-  if (cur.t === "contact") { fin = false; X = []; }
   var prev = history.pop();
   multiPick = [];
   if (prev.t === "i") {
@@ -465,7 +502,7 @@ function goBack() {
   }
   var v = answers[prev.id];
   delete answers[prev.id];
-  var si = starIds.indexOf(prev.id); if (si >= 0) { starAns.length = si; B = B.filter(function (b) { return b.from < si; }); }
+  var si = starIds.indexOf(prev.id); if (si >= 0) starAns.length = si;
   prevPick = Array.isArray(v) ? null : v;
   if (Array.isArray(v)) multiPick = v.slice();
   cur = { t: "q", id: prev.id };
@@ -596,34 +633,14 @@ function showDone() {
   clearInterval(sendTimer);
   cur = { t: "done" };
   renderResults();
-  closeLoop();
   if (plain) { renderDoneCard(); return; }
   hideCard();
-  fitView(.3, .46, 2.4, function () {
-    revealT0 = performance.now() / 1000;
-    makeOthers();
+  fitView(.28, .42, 2.4, function () {
+    revealT0 = performance.now() / 1000; labelA = 0;
     renderDoneCard();
-    pullBack();
-  });
-}
-/** Faint neighbouring constellations, placed around the visitor's own, that appear as the camera pulls back. */
-function makeOthers() {
-  var cx = 0, cy = 0; S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
-  var span = 0; S.forEach(function (p) { span = Math.max(span, Math.hypot(p[0] - cx, p[1] - cy)); });
-  others = [];
-  for (var k = 0; k < 7; k++) {
-    var ang = k / 7 * 6.283 + rnd() * .5, dist = span + 380 + rnd() * 420, ox = cx + Math.cos(ang) * dist, oy = cy + Math.sin(ang) * dist * .7;
-    var pts = [[ox, oy]], n = 4 + Math.floor(rnd() * 4);
-    for (var i = 1; i < n; i++) { var a = rnd() * 6.283, d = 60 + rnd() * 70, from = pts[Math.floor(rnd() * pts.length)]; pts.push([from[0] + Math.cos(a) * d, from[1] + Math.sin(a) * d, pts.indexOf(from)]); }
-    others.push(pts);
-  }
-}
-function pullBack() {
-  if (plain || !S.length) return;
-  var z2 = cam.z * .55, cx = 0, cy = 0;
-  S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
-  var mny = 1e9, mxy = -1e9; S.forEach(function (p) { mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
-  fly({ x: cx, y: (mny + mxy) / 2 + (H * .34 - H * .3) / z2, z: z2 }, 5.5, 0, null, null);
+    var z2 = cam.z * .9, b = bbox();
+    fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + (H * .34 - H * .28) / z2, z: z2 }, 5, 0, null, null);
+  }, .44);
 }
 function lit() { var n = 0; for (var i = 0; i < starAns.length; i++) if (goodAt(i)) n++; return n; }
 function renderDoneCard() {
@@ -633,7 +650,10 @@ function renderDoneCard() {
     '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free 20-minute call</a></div>';
   setCard(html);
   c.setAttribute("aria-hidden", "false"); c.setAttribute("role", "img");
-  c.setAttribute("aria-label", "Your constellation: " + starIds.length + " stars, " + lit() + " lit, " + (starIds.length - lit()) + " marking gaps to close. Your level is " + rep.level + ".");
+  c.setAttribute("aria-label", "Your constellation map, " + starIds.length + " stars. " + GROUPS.filter(function (gk) { return starGroup.indexOf(gk) >= 0; }).map(function (gk) {
+    var tot = 0, ok = 0; for (var m = 0; m < starIds.length; m++) if (starGroup[m] === gk) { tot++; if (goodAt(m)) ok++; }
+    return groupLabel(gk) + ": " + ok + " of " + tot + " lit";
+  }).join(". ") + ". Your level is " + rep.level + ".");
   $("j-read").onclick = function (e) { e.preventDefault(); var h = $("results-heading"); var sec = $("results-section"); if (sec) sec.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" }); if (h) setTimeout(function () { h.focus({ preventScroll: true }); }, reduceMotion ? 0 : 500); };
   focusHeading();
   announce("Your results are ready. Your level is " + rep.level + ".");
@@ -699,7 +719,10 @@ buildSky(); size(); render();
 requestAnimationFrame(function (ts) { t0 = ts; last = ts; frame(ts); });
 
 /* test hook for the local test runner only */
-if (window.__JWCA_TEST) window.__JWCA_TEST.api = { state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, plain: plain, result: result }; } };
+if (window.__JWCA_TEST) window.__JWCA_TEST.api = {
+  state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, starGroup: starGroup, S: S, plain: plain, result: result }; },
+  styles: function () { var now = performance.now() / 1000; return starIds.map(function (id, n) { return starStyle(n, now); }); }
+};
 })();
 
 /* Hero: "Take the assessment" fades the hero and opens the stage. */
