@@ -17,6 +17,24 @@ var CFG = {
   // Consent wording version 1.0 (companion document). The backend stamps the version with each record.
   CONSENT: "I agree to receive my report and up to two follow-up check-in emails from Jared White Consulting at the address I entered. I can unsubscribe at any time. My answers and contact details are stored by Jared White Consulting to prepare for a possible meeting, and are deleted after 12 months unless I become a client. An AI tool writes parts of my report from my answers only. It does not receive my name, email or organization name."
 };
+/* Results-page and journey wording (approved 2026-11-29, items 1 to 5). Facts are the three cited on the home page. */
+var WORDS = {
+  cta: function (label) { return label ? "Book a free 20-minute call about " + label : "Book a free 20-minute call"; },
+  meeting: ["20 minutes on Google Meet, at a time you pick.", "We go through your top gaps together, and you leave with a clear first step.", "No obligation. If a package would help, I will tell you what it covers and what it costs."],
+  proof: ["Habitat for Humanity of Greater Jonesboro: email was down for 6 weeks, restored in 5 days.", "Agape House of Paragould: months without access to their domain and Google Workspace, restored in under two weeks."],
+  locked: "Reviewed in the Business Health Check",
+  launch: "Charting your constellation. First stop: the basics that keep you in control.",
+  itDone: "IT foundations charted. Next: how your team uses AI.",
+  itFact: "78% of workers who use AI at work bring their own tools (Microsoft and LinkedIn, 2024 Work Trend Index).",
+  aiDoneNonprofit: "AI use charted. Next: what funders and auditors expect.",
+  aiFactNonprofit: "In a survey of 346 nonprofits, 92% were using AI and 47% had no AI policy (Virtuous, 2026).",
+  aiDoneBusiness: "AI use charted. Next: how you protect customer data.",
+  aiFactBusiness: "About 40% of workplace AI interactions involved sensitive data (Cyberhaven, 2026).",
+  noAiNonprofit: "No staff AI use reported. Next: what funders and auditors expect.",
+  noAiBusiness: "No staff AI use reported. Next: how you protect customer data.",
+  addons: "Last stretch: the sensitive information you handle.",
+  complete: "Your constellation is complete."
+};
 var SOURCES = ["site", "nfc", "outreach", "inperson"];
 var INTAKE_IDS = ["I1", "I2", "I3", "I4", "I5"];
 
@@ -46,12 +64,15 @@ var formErr = {}, formMsg = "";
 var tsToken = "", tsAt = 0, tsWidget = null, tsState = "idle";
 var resendToken = "", resendUsed = false;
 var result = null;
+var caption = null;      // {line, fact} shown above the next question
+var revealT0 = 0, otherA = 0, others = [];
 
 /* ---------------------------------------------------------------- DOM */
 var reduceMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 var plain = reduceMotion;
 var c = document.createElement("canvas"); c.className = "j-sky"; c.setAttribute("aria-hidden", "true"); stage.appendChild(c);
 var live = document.createElement("div"); live.className = "sr-only"; live.setAttribute("aria-live", "polite"); live.setAttribute("role", "status"); stage.appendChild(live);
+var cap = document.createElement("div"); cap.className = "j-cap"; cap.setAttribute("aria-hidden", "true"); stage.appendChild(cap);
 var card = document.createElement("div"); card.className = "j-card"; card.setAttribute("role", "region"); card.setAttribute("aria-label", "Assessment"); stage.appendChild(card);
 var g = c.getContext("2d"), W = 600, H = 600, dpr = Math.min(window.devicePixelRatio || 1, 1.5), inView = true;
 if (plain) stage.classList.add("j-plain");
@@ -182,12 +203,16 @@ function frame(ts) {
   webT = fin ? Math.min(1, webT + dt / 2.8) : 0;
   var ay = H * .34, ax = W / 2;
   var gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#050a17"); gr.addColorStop(1, "#0f1c38"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  var warp = anim && anim.warp ? Math.sin(Math.PI * Math.min(1, anim.t)) : 0;
   for (var l = 0; l < 3; l++) {
     var Ly = layers[l], sc = Math.max(.25, 1 + (cam.z - 1) * Ly.d); g.fillStyle = "#fff";
+    if (warp > 0) { g.strokeStyle = "#fff"; g.lineWidth = 1 + l * .4; }
     for (var i = 0; i < Ly.s.length; i++) {
       var s = Ly.s[i], x = ax + (s.x - (cam.x + px) * Ly.d) * sc, y = ay + (s.y - (cam.y + py) * Ly.d) * sc;
       if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
-      g.globalAlpha = (.35 + l * .25) * (.7 + .3 * Math.sin(t * 1.3 + s.p)); g.beginPath(); g.arc(x, y, s.r * (.8 + .2 * sc), 0, 6.283); g.fill();
+      g.globalAlpha = (.35 + l * .25) * (.7 + .3 * Math.sin(t * 1.3 + s.p));
+      if (warp > 0) { var f = warp * .12 * (l + 1); g.beginPath(); g.moveTo(x, y); g.lineTo(x + (x - ax) * f, y + (y - ay) * f); g.stroke(); }
+      g.beginPath(); g.arc(x, y, s.r * (.8 + .2 * sc), 0, 6.283); g.fill();
     }
   }
   g.globalAlpha = 1; var z = cam.z;
@@ -203,9 +228,25 @@ function frame(ts) {
     g.globalAlpha = (bb.dim ? .32 : .65) * al; g.strokeStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(a4[0], a4[1]); g.lineTo(a4[0] + (bx - a4[0]) * al, a4[1] + (by - a4[1]) * al); g.stroke();
     g.globalAlpha = bb.dim ? al * .5 : al; glow(bx, by, Math.max(8, 2.2 * z * 3.5), "rgba(224,140,58,A)", .45 * al); g.fillStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.beginPath(); g.arc(bx, by, Math.max(1.8, 1.4 * z), 0, 6.283); g.fill(); g.globalAlpha = 1;
   }
+  if (cur.t === "done" && others.length) {
+    otherA = Math.min(1, otherA + dt / 4);
+    others.forEach(function (pts) {
+      g.strokeStyle = "rgba(190,205,235," + (.18 * otherA) + ")"; g.lineWidth = 1;
+      pts.forEach(function (p, i) { if (i === 0) return; var a = pts[p[2]]; g.beginPath(); g.moveTo(ax + (a[0] - cam.x) * z, ay + (a[1] - cam.y) * z); g.lineTo(ax + (p[0] - cam.x) * z, ay + (p[1] - cam.y) * z); g.stroke(); });
+      pts.forEach(function (p) { g.globalAlpha = .55 * otherA; g.fillStyle = "#dfe7f7"; g.beginPath(); g.arc(ax + (p[0] - cam.x) * z, ay + (p[1] - cam.y) * z, 1.6, 0, 6.283); g.fill(); });
+      g.globalAlpha = 1;
+    });
+    if (form.org) {
+      var mxY = -1e9; S.forEach(function (p) { mxY = Math.max(mxY, p[1]); });
+      var cxl = 0; S.forEach(function (p) { cxl += p[0]; }); cxl /= S.length;
+      g.globalAlpha = otherA; g.fillStyle = "#E2BC68"; g.textAlign = "center"; g.font = "600 " + Math.round(Math.max(13, Math.min(17, W / 40))) + "px Fraunces, Georgia, serif";
+      g.fillText("Charted for " + form.org, ax + (cxl - cam.x) * z, ay + (mxY - cam.y) * z + 34); g.globalAlpha = 1;
+    }
+  }
   var curStar = cur.t === "q" ? starIds.indexOf(cur.id) : -1;
   for (var n = 0; n < S.length; n++) {
     var qp = P(n), r = Math.max(2.2, Math.min(9, 2.2 * z)) * (.7 + .6 * (M[n] || .8)), code = starAns[n], vis = n === 0 ? 1 : (lines[n - 1] || 0);
+    if (revealT0) { var rk = now - revealT0 - n * .09; if (rk > 0 && rk < 1) r *= 1 + (goodAt(n) ? .9 : 1.7) * Math.sin(Math.PI * rk); }
     if (vis <= 0) continue; g.globalAlpha = vis;
     if (code === undefined) { g.fillStyle = "#fff"; g.beginPath(); g.arc(qp[0], qp[1], r, 0, 6.283); g.fill(); if (n === curStar) glow(qp[0], qp[1], r * (7 + Math.sin(t * 3) * 1.2), "rgba(226,188,104,A)", .55); }
     else if (code === "Y" || code === "N" && starIds[n] === "A1" || Array.isArray(code)) { glow(qp[0], qp[1], r * 6, "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(qp[0], qp[1], r * 1.15, 0, 6.283); g.fill(); }
@@ -276,8 +317,10 @@ function renderIntro() {
 function begin() {
   count("start");
   cur = { t: "i", i: 0 };
-  render();
-  focusHeading();
+  if (plain) { render(); focusHeading(); return; }
+  hideCard();
+  fly({ x: 0, y: 0, z: 2.0 }, 1.1, 0, null, function () { render(); });
+  if (anim) anim.warp = true;
 }
 
 var INTAKE_FIELD = { 0: "org", 1: "size", 2: "data", 3: "it", 4: "priority" };
@@ -316,7 +359,7 @@ var CODES = [["Y", "Yes"], ["P", "Partly"], ["N", "No"], ["S", "Not sure"]];
 function renderQuestion(keepFocus) {
   var id = cur.id, q = E.q(id);
   count("reach", id);
-  var h = topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>' + esc(q.question) + "</h2>";
+  var h = topBar() + (caption ? '<p class="j-mile">' + esc(caption.line) + (caption.fact ? ' <span>' + esc(caption.fact) + "</span>" : "") + "</p>" : "") + '<h2 class="j-qt" tabindex="-1" data-focus>' + esc(q.question) + "</h2>";
   if (id === "A1b") {
     h += '<div class="j-opts j-two" role="group" aria-label="' + esc(q.question) + '">';
     q.choices.forEach(function (ch) { h += '<button type="button" class="j-opt" data-k="' + esc(ch) + '" aria-pressed="' + (multiPick.indexOf(ch) >= 0) + '">' + esc(ch) + "</button>"; });
@@ -341,13 +384,14 @@ function renderQuestion(keepFocus) {
   } else {
     each(card.querySelectorAll(".j-ans button"), function (b) { b.onclick = function () { answerQ(b.getAttribute("data-v")); }; });
   }
-  if (!keepFocus) { focusHeading(); announce("Question " + stepNumber() + " of about " + estimateTotal() + "."); }
+  if (!keepFocus) { focusHeading(); announce((caption ? caption.line + " " : "") + "Question " + stepNumber() + " of about " + estimateTotal() + "."); }
 }
 
 function hideCard() { card.className = "j-card off"; }
 
 /** Moves to whatever comes after the current step. */
 function advance() {
+  if (cur.t === "i") clearCaption();
   history.push(cur.t === "i" ? { t: "i", i: cur.i } : { t: "q", id: cur.id });
   prevPick = null; multiPick = [];
   if (cur.t === "i" && cur.i < 4) {
@@ -356,9 +400,32 @@ function advance() {
     render(); return;
   }
   var p = plan();
+  caption = milestone(history[history.length - 1], p.next);
+  showCaption();
   if (p.next) { goQuestion(p.next); return; }
   goContact();
 }
+function moduleOf(id) { return E.q(id).module; }
+/** The milestone line for moving from the step just finished to the next question (or the contact step). */
+function milestone(prev, nextId) {
+  var biz = intake.org === "business";
+  if (prev.t === "i") return nextId ? { line: WORDS.launch } : null;
+  var pm = moduleOf(prev.id), nm = nextId ? moduleOf(nextId) : "contact";
+  if (nm === "contact") return { line: WORDS.complete };
+  if (pm === "it" && nextId === "A1") return { line: WORDS.itDone, fact: WORDS.itFact };
+  if (pm === "ai" && (nm === "nonprofit" || nm === "business")) {
+    if (answers.A1 === "N") return { line: biz ? WORDS.noAiBusiness : WORDS.noAiNonprofit };
+    return biz ? { line: WORDS.aiDoneBusiness, fact: WORDS.aiFactBusiness } : { line: WORDS.aiDoneNonprofit, fact: WORDS.aiFactNonprofit };
+  }
+  if ((pm === "nonprofit" || pm === "business") && nm === "addon") return { line: WORDS.addons };
+  return null;
+}
+function showCaption() {
+  if (plain || !caption) { cap.className = "j-cap"; return; }
+  cap.innerHTML = '<span class="j-cap-line">' + esc(caption.line) + "</span>" + (caption.fact ? '<span class="j-cap-fact">' + esc(caption.fact) + "</span>" : "");
+  cap.className = "j-cap on";
+}
+function clearCaption() { caption = null; cap.className = "j-cap"; }
 function goQuestion(id) {
   cur = { t: "q", id: id };
   if (id === "A1b" && Array.isArray(answers.A1b)) multiPick = answers.A1b.slice();
@@ -367,6 +434,7 @@ function goQuestion(id) {
   showStar(id, function () { render(); });
 }
 function answerQ(v) {
+  clearCaption();
   answers[cur.id] = v;
   var i = starIds.indexOf(cur.id); if (i >= 0) starAns[i] = v;
   advance();
@@ -374,7 +442,6 @@ function answerQ(v) {
 function goContact() {
   cur = { t: "contact" };
   flushCounts(false);
-  closeLoop();
   if (plain) { render(); return; }
   hideCard();
   fitView(.15, .26, 3.0, function () { render(); });
@@ -382,6 +449,7 @@ function goContact() {
 
 function goBack() {
   if (!history.length) return;
+  clearCaption();
   if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) trimStars(i); }
   if (cur.t === "contact") { fin = false; X = []; }
   var prev = history.pop();
@@ -413,7 +481,7 @@ function field(id, label, type, val, auto) {
     (err ? ' aria-invalid="true" aria-describedby="j-' + id + '-err"' : "") + ' required>' + (err ? '<div class="j-err" id="j-' + id + '-err">' + esc(err) + "</div>" : "") + "</div>";
 }
 function renderContact(keepFocus) {
-  var h = topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>Where should I send your report?</h2>' +
+  var h = topBar() + (caption ? '<p class="j-mile">' + esc(caption.line) + "</p>" : "") + '<h2 class="j-qt" tabindex="-1" data-focus>Where should I send your report?</h2>' +
     '<form id="j-form" novalidate>' +
     field("name", "Your name", "text", form.name, "name") +
     field("email", "Email", "email", form.email, "email") +
@@ -508,6 +576,7 @@ function onResult(r) {
 /* ---------------------------------------------------------------- sending, errors and results */
 var sendTimer = null;
 function renderSending() {
+  clearCaption();
   var steps = ["Scoring your answers", "Writing your report", "Building your PDF copy", "Sending your email"], k = 0;
   setCard('<div class="j-top"><span class="j-qn">Preparing your report</span></div><h2 class="j-qt" tabindex="-1" data-focus><span id="j-step">' + steps[0] + '</span><span class="j-dots" aria-hidden="true">...</span></h2><p class="j-sub">This usually takes 10 to 30 seconds. Please keep this page open.</p>');
   focusHeading(); announce("Preparing your report. This usually takes 10 to 30 seconds.");
@@ -527,16 +596,41 @@ function showDone() {
   clearInterval(sendTimer);
   cur = { t: "done" };
   renderResults();
+  closeLoop();
   if (plain) { renderDoneCard(); return; }
   hideCard();
-  fitView(.3, .46, 2.4, function () { renderDoneCard(); });
+  fitView(.3, .46, 2.4, function () {
+    revealT0 = performance.now() / 1000;
+    makeOthers();
+    renderDoneCard();
+    pullBack();
+  });
+}
+/** Faint neighbouring constellations, placed around the visitor's own, that appear as the camera pulls back. */
+function makeOthers() {
+  var cx = 0, cy = 0; S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
+  var span = 0; S.forEach(function (p) { span = Math.max(span, Math.hypot(p[0] - cx, p[1] - cy)); });
+  others = [];
+  for (var k = 0; k < 7; k++) {
+    var ang = k / 7 * 6.283 + rnd() * .5, dist = span + 380 + rnd() * 420, ox = cx + Math.cos(ang) * dist, oy = cy + Math.sin(ang) * dist * .7;
+    var pts = [[ox, oy]], n = 4 + Math.floor(rnd() * 4);
+    for (var i = 1; i < n; i++) { var a = rnd() * 6.283, d = 60 + rnd() * 70, from = pts[Math.floor(rnd() * pts.length)]; pts.push([from[0] + Math.cos(a) * d, from[1] + Math.sin(a) * d, pts.indexOf(from)]); }
+    others.push(pts);
+  }
+}
+function pullBack() {
+  if (plain || !S.length) return;
+  var z2 = cam.z * .55, cx = 0, cy = 0;
+  S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
+  var mny = 1e9, mxy = -1e9; S.forEach(function (p) { mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
+  fly({ x: cx, y: (mny + mxy) / 2 + (H * .34 - H * .3) / z2, z: z2 }, 5.5, 0, null, null);
 }
 function lit() { var n = 0; for (var i = 0; i < starAns.length; i++) if (goodAt(i)) n++; return n; }
 function renderDoneCard() {
   var rep = result.report;
-  var html = '<div class="j-top"><span class="j-qn">Your constellation</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your level: ' + esc(rep.level) + "</h2>" +
+  var html = '<div class="j-top"><span class="j-qn">Charted for ' + esc(form.org) + '</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your level: ' + esc(rep.level) + "</h2>" +
     '<p class="j-sub">' + esc(rep.levelLine) + "</p>" +
-    '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free meeting</a></div>';
+    '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free 20-minute call</a></div>';
   setCard(html);
   c.setAttribute("aria-hidden", "false"); c.setAttribute("role", "img");
   c.setAttribute("aria-label", "Your constellation: " + starIds.length + " stars, " + lit() + " lit, " + (starIds.length - lit()) + " marking gaps to close. Your level is " + rep.level + ".");
@@ -566,9 +660,21 @@ function renderResults() {
     h += '<h3 class="res-h">Your top ' + (rep.gaps.length === 1 ? "gap" : rep.gaps.length + " gaps") + " to close first</h3>";
     rep.gaps.forEach(function (gp, n) { h += '<div class="card gold res-gap"><span class="tag">Gap ' + (n + 1) + "</span><h4>" + esc(gp.label.charAt(0).toUpperCase() + gp.label.slice(1)) + "</h4><p>" + esc(gp.plain) + '</p><p class="muted"><b>Why it matters:</b> ' + esc(gp.matters) + "</p><p><b>First fix:</b> " + esc(gp.fix) + "</p></div>"; });
   } else if (rep.noGaps) h += "<p>" + esc(rep.noGaps) + "</p>";
+  var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
+  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + '</h3><div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + esc(WORDS.cta(top)) + "</a></div>";
+  h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
+  h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
+  h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
+  var more = rep.remainingLine ? Number((rep.remainingLine.match(/found (\d+) more/) || [])[1] || 0) : 0;
+  if (more > 0) {
+    var shown = Math.min(more, 8), lock = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>';
+    h += '<h3 class="res-h">' + more + " more " + (more === 1 ? "gap" : "gaps") + ' found</h3><div class="res-locked" aria-hidden="true">';
+    for (var k = 0; k < shown; k++) h += '<div class="res-lock">' + lock + "<span>" + esc(WORDS.locked) + "</span></div>";
+    if (more > shown) h += '<div class="res-lock res-lock-more">+' + (more - shown) + "</div>";
+    h += "</div>";
+  }
   if (rep.remainingLine) h += '<p class="res-more">' + esc(rep.remainingLine) + "</p>";
   if (rep.roiLine) h += "<p>" + esc(rep.roiLine) + "</p>";
-  h += '<div class="card res-next"><p>' + esc(rep.nextStep).replace(/booking link\.?$/i, "") + '</p><div class="btns"><a class="btn" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free meeting</a></div><p class="small">' + esc(rep.recordingNotice) + "</p></div>";
   h += '<p class="small">' + esc(rep.aiStatement) + " " + esc(rep.disclaimer) + "</p></div>";
   sec.innerHTML = h;
   var f = $("res-form");
