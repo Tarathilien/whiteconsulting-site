@@ -309,3 +309,9 @@ a.more::after{content:" \2192"}
 .res-lock-more{font-family:var(--serif);font-size:22px;color:var(--gold)}
 @media(max-width:620px){.j-cap{top:10px}.j-cap-fact{font-size:13px}}
 @media(prefers-reduced-motion:reduce){.j-cap{transition:none}}
+
+/* finished map: constellations left, results card right on wide landscape screens */
+@media (min-width:900px) and (min-aspect-ratio:6/5){
+  .j-stage.j-done:not(.j-plain) .j-card,.j-stage.j-done:not(.j-plain) .j-card.off{left:auto;right:5%;bottom:auto;top:50%;width:min(460px,36%);max-height:80%;transform:translateY(-50%)}
+  .j-stage.j-done:not(.j-plain) .j-card.off{transform:translateY(calc(-50% + 16px))}
+}

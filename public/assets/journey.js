@@ -127,7 +127,7 @@ function groupLabel(gk) {
 }
 function groupOf(id) { var m = E.q(id).module; return m === "nonprofit" || m === "business" ? "comp" : m; }
 function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-function size() { W = stage.clientWidth || 600; H = stage.clientHeight || 600; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); buildNebula(); }
+function size() { W = stage.clientWidth || 600; H = stage.clientHeight || 600; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); buildNebula(); if (cur && cur.t === "done" && revealT0 && !plain) { var a = doneArgs(); fly(fitTo(a[0], a[1], a[2], a[3], .9), .01, 0, null, null); } }
 function buildSky() { var n = [230, 170, 120], d = [.15, .4, .7], r = [.7, 1.1, 1.7]; for (var l = 0; l < 3; l++) { var a = []; for (var i = 0; i < n[l]; i++) a.push({ x: (rnd() - .5) * 5000, y: (rnd() - .5) * 3200, r: r[l] * (.6 + rnd() * .9), p: rnd() * 6.28 }); layers.push({ d: d[l], s: a }); } }
 /** Draws the nebula glow and a few distant galaxies once, on an offscreen canvas 1.6 times the stage. */
 function buildNebula() {
@@ -249,12 +249,21 @@ function bbox() {
   S.forEach(function (p) { b.x0 = Math.min(b.x0, p[0]); b.x1 = Math.max(b.x1, p[0]); b.y0 = Math.min(b.y0, p[1]); b.y1 = Math.max(b.y1, p[1]); });
   return b;
 }
-function fitView(centerFrac, heightFrac, dur, cb, widthFrac) {
-  if (!S.length) { if (cb) cb(); return; }
+/** Camera target that puts the whole map at centerFrac of the height and centerX of the width, zmul times the fitted zoom. */
+function fitTo(centerFrac, heightFrac, widthFrac, centerX, zmul) {
   var b = bbox(), hw = (b.x1 - b.x0) / 2 + 110, hh = (b.y1 - b.y0) / 2 + 80;
-  var z = Math.min(W * (widthFrac || .46) / hw, H * heightFrac / 2 / hh, 2.2);
-  fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + (H * .34 - H * centerFrac) / z, z: z }, dur, 0, null, cb);
+  var z = Math.min(W * (widthFrac || .46) / hw, H * heightFrac / 2 / hh, 2.2) * (zmul || 1);
+  return { x: (b.x0 + b.x1) / 2 + (W / 2 - W * (centerX || .5)) / z, y: (b.y0 + b.y1) / 2 + (H * .34 - H * centerFrac) / z, z: z };
 }
+function fitView(centerFrac, heightFrac, dur, cb, widthFrac, centerX) {
+  if (!S.length) { if (cb) cb(); return; }
+  fly(fitTo(centerFrac, heightFrac, widthFrac, centerX, 1), dur, 0, null, cb);
+}
+/** On wide landscape screens the finished map sits on the left and the results card on the right. Phones and tablets in portrait keep the stack. */
+var SIDE_Q = "(min-width: 900px) and (min-aspect-ratio: 6/5)";
+function sideLayout() { return !!(window.matchMedia && window.matchMedia(SIDE_Q).matches); }
+function doneArgs() { return sideLayout() ? [.5, .64, .27, .3] : [.28, .42, .44, .5]; }
+function doneFit(dur, cb) { var a = doneArgs(); fitView(a[0], a[1], dur, cb, a[2], a[3]); }
 function glow(x, y, r, col, a) { var gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col.replace("A", a)); gr.addColorStop(1, col.replace("A", 0)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); }
 /** The color a star shows. Neutral until the reveal reaches it. */
 function starStyle(n, now) {
@@ -349,7 +358,7 @@ function setPlain(on, auto) {
     size();
     if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) { cam.x = S[i][0]; cam.y = S[i][1]; cam.z = 3.1; } }
     else if (cur.t === "contact") fitView(.15, .26, .01, null);
-    else if (cur.t === "done") fitView(.3, .46, .01, null);
+    else if (cur.t === "done") doneFit(.01, null);
   }
   if (pending) pending(); else render(true);
   if (auto) announce("Switched to the plain view to keep things quick on this device.");
@@ -678,13 +687,14 @@ function showDone() {
   cur = { t: "done" };
   renderResults();
   if (plain) { renderDoneCard(); return; }
+  stage.classList.add("j-done");
   hideCard();
-  fitView(.28, .42, 2.4, function () {
+  doneFit(2.4, function () {
     revealT0 = performance.now() / 1000; labelA = 0;
     renderDoneCard();
-    var z2 = cam.z * .9, b = bbox();
-    fly({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 + (H * .34 - H * .28) / z2, z: z2 }, 5, 0, null, null);
-  }, .44);
+    var a = doneArgs();
+    fly(fitTo(a[0], a[1], a[2], a[3], .9), 5, 0, null, null);
+  });
 }
 function lit() { var n = 0; for (var i = 0; i < starAns.length; i++) if (goodAt(i)) n++; return n; }
 function renderDoneCard() {
@@ -724,11 +734,6 @@ function renderResults() {
     h += '<h3 class="res-h">Your top ' + (rep.gaps.length === 1 ? "gap" : rep.gaps.length + " gaps") + " to close first</h3>";
     rep.gaps.forEach(function (gp, n) { h += '<div class="card gold res-gap"><span class="tag">Gap ' + (n + 1) + "</span><h4>" + esc(gp.label.charAt(0).toUpperCase() + gp.label.slice(1)) + "</h4><p>" + esc(gp.plain) + '</p><p class="muted"><b>Why it matters:</b> ' + esc(gp.matters) + "</p><p><b>First fix:</b> " + esc(gp.fix) + "</p></div>"; });
   } else if (rep.noGaps) h += "<p>" + esc(rep.noGaps) + "</p>";
-  var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
-  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + '</h3><div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + esc(WORDS.cta(top)) + "</a></div>";
-  h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
-  h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
-  h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
   var more = rep.remainingLine ? Number((rep.remainingLine.match(/found (\d+) more/) || [])[1] || 0) : 0;
   if (more > 0) {
     var shown = Math.min(more, 8), lock = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z"/></svg>';
@@ -739,6 +744,11 @@ function renderResults() {
   }
   if (rep.remainingLine) h += '<p class="res-more">' + esc(rep.remainingLine) + "</p>";
   if (rep.roiLine) h += "<p>" + esc(rep.roiLine) + "</p>";
+  var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
+  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + '</h3><div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + esc(WORDS.cta(top)) + "</a></div>";
+  h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
+  h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
+  h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
   h += '<p class="small">' + esc(rep.aiStatement) + " " + esc(rep.disclaimer) + "</p></div>";
   sec.innerHTML = h;
   var f = $("res-form");
