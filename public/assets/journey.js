@@ -1,95 +1,614 @@
-/* Constellation journey (home page preview of the unified assessment) */
+/* Unified assessment (T071), layer 5: the constellation front end.
+   Questions and branching come from /assets/assessment-engine.js, which is generated from the Apps Script backend,
+   so the page always asks exactly what the backend expects.
+   Plain JavaScript, no libraries. Progress stays in this browser tab only until the visitor sends the form. */
 
-(function(){
-var Q=[
-["Do you know who owns and controls your domain name (the address your website and email use)?","Domain control","If you can’t log in to the domain account, you can lose your website and email overnight."],
-["Do at least two trusted people have admin access to your email and website accounts?","Second admin","When one person holds every login, a departure or a lost password can stop the organization."],
-["Is multi-factor authentication turned on for email and other key accounts?","Multi-factor","Without it, a stolen password alone is enough to get into your accounts."],
-["Are your important files backed up, and have you tested restoring them?","Backups","A backup you have never restored from is a hope, not a plan."],
-["When someone leaves, is their access removed within a week?","Offboarding","Former staff and volunteers can keep access to your data long after they are gone."],
-["Are computers and software updated on a schedule instead of whenever they nag you?","Updates","Missed updates are one of the easiest ways for problems to get in."],
-["Do you keep a current list of your computers, software subscriptions, and who uses them?","Inventory","Without a list, you pay for software nobody uses and miss equipment that needs replacing."],
-["Do you have a technology budget or plan for the next 12 months?","Budget","Surprise replacements and renewals land on the budget at the worst moments."]];
-var PRIORITY=[0,2,1,4,3,5,6,7],BOOK="https://calendar.app.google/3gdVnfZjGvbq7phD7";
-var S=[[0,0]],B=[],X=[],webT=0,heading=.6;
-var stage=document.getElementById("journey");if(!stage)return;var c=document.createElement("canvas");c.className="j-sky";c.setAttribute("aria-hidden","true");stage.appendChild(c);var card=document.createElement("div");card.className="j-card";card.setAttribute("aria-live","polite");stage.appendChild(card);var g=c.getContext("2d"),W,H,inView=true,dpr=Math.min(devicePixelRatio||1,1.5);
-var reduce=matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
-var slow=0,fin=false,bF=0,par=[],M=[.85],cam={x:0,y:0,z:1.25},px=0,py=0,anim=null,idx=-1,ans=[],lines=[],seed=11,layers=[],fit=.5,phase="intro",t0=0,last=0;
-function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647}
-function size(){W=stage.clientWidth||600;H=stage.clientHeight||600;c.width=W*dpr;c.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0);fit=.5}
-function build(){var n=[230,170,120],d=[.15,.4,.7],r=[.7,1.1,1.7];for(var l=0;l<3;l++){var a=[];for(var i=0;i<n[l];i++)a.push({x:(rnd()-.5)*5000,y:(rnd()-.5)*3200,r:r[l]*(.6+rnd()*.9),p:rnd()*6.28});layers.push({d:d[l],s:a})}}
-function ease(k){return k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2}
-function fly(to,dur,dip,cb){var a={x:cam.x,y:cam.y,z:cam.z};anim={a:a,b:to,t:0,dur:reduce?.01:dur,dip:reduce?0:dip,cb:cb}}
-function focus(i){return{x:S[i][0],y:S[i][1],z:3.1}}
-function esc(t){return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
-function intro(){card.className="j-card";card.innerHTML='<div class="j-qn">Free report preview</div><p class="j-qt">Eight stars. One question each. Fly through them and see your path.</p><div class="j-row"><button class="j-solid" id="go">Begin the journey</button></div>';document.getElementById("go").onclick=begin}
-function begin(){card.className="j-card off";phase="fly";idx=0;fly(focus(0),2.4,.5,ask)}
-function ask(){phase="ask";card.className="j-card";card.innerHTML='<div class="j-qn">Star '+(idx+1)+' of 8</div><p class="j-qt">'+esc(Q[idx][0])+'</p><div class="j-row"><button data-v="1">Yes</button><button data-v="0">No or not sure</button></div>';
- [].forEach.call(card.querySelectorAll("button"),function(b){b.onclick=function(){answer(b.getAttribute("data-v")==="1")}})}
-function nextPos(i,yes){
- var x=7;for(var k=0;k<=i;k++)x=(x*31+(ans[k]?1:2)*(k+3))%9973;
- function r(){x=(x*1103515245+12345)%2147483648;return x/2147483648}r();r();
- var cx=0,cy=0;S.forEach(function(p){cx+=p[0];cy+=p[1]});cx/=S.length;cy/=S.length;
- var nx=0,ny=0,best=-1,bs=-1e9;
- for(var t=0;t<60;t++){var a=S[Math.floor(r()*S.length)],ang=r()*6.283,d=125+r()*120,qx=a[0]+Math.cos(ang)*d,qy=a[1]+Math.sin(ang)*d;
-  if(!yes){qx+=(qx-cx)*.12;qy+=(qy-cy)*.12}
-  var md=1e9;for(var j=0;j<S.length;j++)md=Math.min(md,Math.hypot(S[j][0]-qx,S[j][1]-qy));
-  var sc=(md<115?-1e6:0)-Math.hypot(qx-cx,qy-cy)*.4+r()*40;
-  if(sc>bs){bs=sc;nx=qx;ny=qy}}
- var pj=0,pd=1e9;for(var j=0;j<S.length;j++){var dd=Math.hypot(S[j][0]-nx,S[j][1]-ny);if(dd<pd){pd=dd;pj=j}}
- par[S.length]=pj;M[S.length]=.45+r()*.55;
- return[Math.round(nx),Math.round(ny)]}
-function stub(i,v){var base=i<7?Math.atan2(S[i+1][1]-S[i][1],S[i+1][0]-S[i][0]):(par[i]!=null?Math.atan2(S[i][1]-S[par[i]][1],S[i][0]-S[par[i]][0]):0);
- var x=(i*53+(v?11:29)+Math.round(S[i][0]))%97,side=x%2?1:-1,off=1.7+(x%7)*.1,L=(v?55:85)+(x%5)*8,a=base+side*off;
- B.push({from:i,x:S[i][0]+Math.cos(a)*L,y:S[i][1]+Math.sin(a)*L,t0:performance.now()/1000,dim:!!v})}
-function answer(v){ans[idx]=v;card.className="j-card off";var i=idx;
- if(i<7){S.push(nextPos(i,v));stub(i,v);idx++;phase="fly";anim={a:{x:cam.x,y:cam.y,z:cam.z},b:focus(idx),t:0,dur:reduce?.01:2.0,dip:reduce?0:1.0,seg:i,cb:ask}}
- else{fin=true;phase="fly";lines[7]=1;var mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9;S.forEach(function(p){mnx=Math.min(mnx,p[0]);mxx=Math.max(mxx,p[0]);mny=Math.min(mny,p[1]);mxy=Math.max(mxy,p[1])});
-  var hw=(mxx-mnx)/2+110,hh2=(mxy-mny)/2+80,z=Math.min(W*.52/hw,H*.2/hh2,2);fly({x:(mnx+mxx)/2,y:(mny+mxy)/2,z:z},3.2,0,finish)}}
-function finish(){phase="done";var gaps=PRIORITY.filter(function(i){return !ans[i]});
- var pairs=[];for(var i=0;i<8;i++)for(var j=i+1;j<8;j++)if(par[j]!==i&&par[i]!==j)pairs.push([i,j,Math.hypot(S[i][0]-S[j][0],S[i][1]-S[j][1])]);
- pairs.sort(function(a,b){return a[2]-b[2]});X=pairs.slice(0,1);
- var h='<div class="j-qn">Your constellation</div><p class="j-qt">'+(8-gaps.length)+' of 8 stars are lit.'+(gaps.length?' Here is your path, in order.':' Every star is lit.')+'</p>';
- if(gaps.length){h+='<ol class="j-path">';gaps.slice(0,3).forEach(function(i){h+='<li><b>'+esc(Q[i][1])+'</b><span>'+esc(Q[i][2])+'</span></li>'});h+='</ol>';if(gaps.length>3)h+='<p class="j-fine">Plus '+(gaps.length-3)+' more on the full path.</p>'}
- h+='<div class="j-row"><button class="j-solid" id="em">Email me this path</button><a href="'+BOOK+'">Book a free call</a></div><p class="j-fine">Preview: the emailed report comes with the final assessment.</p>';
- card.className="j-card";card.innerHTML=h;document.getElementById("em").onclick=function(){this.textContent="Coming with the final version"}}
-function glow(x,y,r,col,a){var gr=g.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,col.replace("A",a));gr.addColorStop(1,col.replace("A",0));g.fillStyle=gr;g.beginPath();g.arc(x,y,r,0,6.283);g.fill()}
-function frame(ts){requestAnimationFrame(frame);if(document.hidden||!inView||stage.hasAttribute("inert"))return;var raw=(ts-last)/1000||0;if(!reduce&&anim){if(raw>.06){slow++;if(slow>25){reduce=true;dpr=1;size()}}else if(slow>0)slow-=.25}var dt=Math.min(.05,raw);last=ts;var t=(ts-t0)/1000;
- if(anim){anim.t+=dt/anim.dur;var k=Math.min(1,anim.t),e=ease(k);cam.x=anim.a.x+(anim.b.x-anim.a.x)*e;cam.y=anim.a.y+(anim.b.y-anim.a.y)*e;cam.z=anim.a.z+(anim.b.z-anim.a.z)*e-anim.dip*Math.sin(Math.PI*k)*Math.min(1,anim.a.z);
-  if(anim.seg!=null)lines[anim.seg]=e;if(k>=1){if(anim.seg!=null)lines[anim.seg]=1;var cb=anim.cb;anim=null;if(cb)cb()}}
-if(fin)bF=Math.min(1,bF+dt/1.4);
- if(phase==="done")webT=Math.min(1,webT+dt/2.8);var ay=H*.34,ax=W/2;
- var gr=g.createLinearGradient(0,0,0,H);gr.addColorStop(0,"#050a17");gr.addColorStop(1,"#0f1c38");g.fillStyle=gr;g.fillRect(0,0,W,H);
- for(var l=0;l<3;l++){var L=layers[l],sc=1+(cam.z-1)*L.d;sc=Math.max(.25,sc);g.fillStyle="#fff";
-  for(var i=0;i<L.s.length;i++){var s=L.s[i];var x=ax+(s.x-(cam.x+px)*L.d)*sc,y=ay+(s.y-(cam.y+py)*L.d)*sc;if(x<-20||x>W+20||y<-20||y>H+20)continue;
-   g.globalAlpha=(.35+l*.25)*(reduce?1:.7+.3*Math.sin(t*1.3+s.p));g.beginPath();g.arc(x,y,s.r*(.8+.2*sc),0,6.283);g.fill()}}
- g.globalAlpha=1;var z=cam.z;
- function P(i){return[ax+(S[i][0]-cam.x)*z,ay+(S[i][1]-cam.y)*z]}
- g.lineWidth=1.6;
- for(var j=1;j<S.length;j++){var p=lines[j-1]||0;if(p<=0)continue;var a=P(par[j]),b=P(j);g.strokeStyle="rgba(226,188,104,.85)";g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p);g.stroke()}
- g.lineWidth=1;
- if(webT>0){g.strokeStyle="rgba(226,188,104,"+(.7*webT)+")";for(var j=0;j<X.length;j++){var a=P(X[j][0]),b=P(X[j][1]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(a[0]+(b[0]-a[0])*webT,a[1]+(b[1]-a[1])*webT);g.stroke()}}
- var now=ts/1000;
- for(var k=0;k<B.length;k++){var bb=B[k],al=Math.min(1,Math.max(0,(now-bb.t0)/1.4))*(1-bF);if(al<=0)continue;var a=P(bb.from),bx=ax+(bb.x-cam.x)*z,by=ay+(bb.y-cam.y)*z;
-  g.globalAlpha=(bb.dim?.32:.65)*al;g.strokeStyle=bb.dim?"#e2bc68":"#f0a24a";g.lineWidth=1.2;g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(a[0]+(bx-a[0])*al,a[1]+(by-a[1])*al);g.stroke();
-  g.globalAlpha=bb.dim?al*.5:al;glow(bx,by,Math.max(8,2.2*z*3.5),"rgba(224,140,58,A)",.45*al);g.fillStyle=bb.dim?"#e2bc68":"#f0a24a";g.beginPath();g.arc(bx,by,Math.max(1.8,1.4*z),0,6.283);g.fill();g.globalAlpha=1}
- for(var i=0;i<S.length;i++){var q=P(i),r=Math.max(2.2,Math.min(9,2.2*z))*(.7+.6*(M[i]||.8)),has=ans[i]!==undefined,cur=(i===idx&&phase==="ask"),vis=i===0?1:(lines[i-1]||0);if(vis<=0)continue;g.globalAlpha=vis;
-  if(!has){g.fillStyle="#fff";g.beginPath();g.arc(q[0],q[1],r,0,6.283);g.fill();if(cur||phase==="intro")glow(q[0],q[1],r*(cur?7+Math.sin(t*3)*1.2:5),"rgba(226,188,104,A)",cur?.55:.4)}
-  else if(ans[i]){glow(q[0],q[1],r*6,"rgba(226,188,104,A)",.6);g.fillStyle="#f1cd7c";g.beginPath();g.arc(q[0],q[1],r*1.15,0,6.283);g.fill()}
-  else{var pu=.75+.25*Math.sin(t*3+i);glow(q[0],q[1],r*7*pu,"rgba(224,140,58,A)",.6);g.strokeStyle="#f0a24a";g.lineWidth=2;g.beginPath();g.arc(q[0],q[1],r*1.8*pu,0,6.283);g.stroke();g.fillStyle="#f0a24a";g.beginPath();g.arc(q[0],q[1],r*.8,0,6.283);g.fill();g.lineWidth=1}
-  g.globalAlpha=1;
-  if(phase==="done"){var cx=0,cy=0;S.forEach(function(p){cx+=p[0];cy+=p[1]});cx/=S.length;cy/=S.length;var dx=S[i][0]-cx,dy=S[i][1]-cy,dl=Math.sqrt(dx*dx+dy*dy)||1;dx/=dl;dy/=dl;
-   g.fillStyle="rgba(230,236,248,.9)";g.font="600 "+Math.max(11,Math.min(14,z*18))+"px Inter,sans-serif";g.textAlign=dx>.35?"left":dx<-.35?"right":"center";var lx=q[0]+dx*16,ly=q[1]+dy*18+4,tw=g.measureText(Q[i][1]).width;if(g.textAlign==="left"){lx=Math.min(lx,W-8-tw)}else if(g.textAlign==="right"){lx=Math.max(lx,8+tw)}else{lx=Math.max(8+tw/2,Math.min(W-8-tw/2,lx))}g.fillText(Q[i][1],lx,ly)}}
- if(!reduce&&!anim){}
+(function () {
+"use strict";
+
+var CFG = {
+  API: "https://script.google.com/macros/s/AKfycbysewzPc2GTYLi1JgDoLLy1Kbe8GQnOkqfk6UhthyJCl1oE_na1gI__1uU0KXSbqRK0Tg/exec",
+  SITEKEY: "0x4AAAAAAGYZRKn5LQROWo-6",
+  TURNSTILE_JS: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+  BOOK: "https://calendar.app.google/3gdVnfZjGvbq7phD7",
+  PHONE: "870-215-2008",
+  EMAIL: "jared@whiteconsulting.org",
+  SUBMIT_TIMEOUT_MS: 90000,
+  // Consent wording version 1.0 (companion document). The backend stamps the version with each record.
+  CONSENT: "I agree to receive my report and up to two follow-up check-in emails from Jared White Consulting at the address I entered. I can unsubscribe at any time. My answers and contact details are stored by Jared White Consulting to prepare for a possible meeting, and are deleted after 12 months unless I become a client. An AI tool writes parts of my report from my answers only. It does not receive my name, email or organization name."
+};
+var SOURCES = ["site", "nfc", "outreach", "inperson"];
+var INTAKE_IDS = ["I1", "I2", "I3", "I4", "I5"];
+
+var E = window.JWCA;
+var stage = document.getElementById("journey");
+if (!E || !stage) return;
+
+/* ---------------------------------------------------------------- helpers */
+function esc(t) { return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function $(id) { return document.getElementById(id); }
+function each(list, fn) { Array.prototype.forEach.call(list, fn); }
+
+var params = {};
+(location.search || "").replace(/^\?/, "").split("&").forEach(function (kv) { if (!kv) return; var p = kv.split("="); params[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ""); });
+var source = SOURCES.indexOf(params.src) >= 0 ? params.src : "site";
+var inPerson = params.inperson === "1" || source === "inperson";
+
+/* ---------------------------------------------------------------- state */
+var intake = { org: null, size: null, data: [], it: null, priority: null };
+var answers = {};
+var history = [];          // completed steps, each {t:"i", i} or {t:"q", id}
+var cur = { t: "intro" };  // current step: intro, i (intake index), q (question id), contact, sending, done, error
+var prevPick = null;       // answer to highlight after Back
+var multiPick = [];        // working selection on a multi-select step
+var form = { name: "", email: "", org: "", consent: false };
+var formErr = {}, formMsg = "";
+var tsToken = "", tsAt = 0, tsWidget = null, tsState = "idle";
+var resendToken = "", resendUsed = false;
+var result = null;
+
+/* ---------------------------------------------------------------- DOM */
+var reduceMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+var plain = reduceMotion;
+var c = document.createElement("canvas"); c.className = "j-sky"; c.setAttribute("aria-hidden", "true"); stage.appendChild(c);
+var live = document.createElement("div"); live.className = "sr-only"; live.setAttribute("aria-live", "polite"); live.setAttribute("role", "status"); stage.appendChild(live);
+var card = document.createElement("div"); card.className = "j-card"; card.setAttribute("role", "region"); card.setAttribute("aria-label", "Assessment"); stage.appendChild(card);
+var g = c.getContext("2d"), W = 600, H = 600, dpr = Math.min(window.devicePixelRatio || 1, 1.5), inView = true;
+if (plain) stage.classList.add("j-plain");
+
+function announce(t) { live.textContent = ""; setTimeout(function () { live.textContent = t; }, 60); }
+
+/* ---------------------------------------------------------------- counts (anonymous) */
+var countQ = [], reached = {};
+function count(metric, qid) {
+  if (metric === "reach") { if (reached[qid]) return; reached[qid] = 1; }
+  countQ.push(metric === "reach" ? { metric: "reach", qid: qid } : { metric: metric });
+  if (countQ.length >= 10) flushCounts(false);
 }
-if(window.ResizeObserver){new ResizeObserver(size).observe(stage)}else{addEventListener("resize",size)}if(window.IntersectionObserver){new IntersectionObserver(function(e){inView=e[0].isIntersecting}).observe(stage)}
-stage.addEventListener("pointermove",function(e){var r=stage.getBoundingClientRect();px=((e.clientX-r.left)/W-.5)*70;py=((e.clientY-r.top)/H-.5)*40});
-build();size();intro();requestAnimationFrame(function(ts){t0=ts;last=ts;frame(ts)});
+function flushCounts(leaving) {
+  if (!countQ.length) return;
+  var body = JSON.stringify({ action: "count", source: source, events: countQ.splice(0, 40) });
+  try {
+    if (leaving && navigator.sendBeacon) { navigator.sendBeacon(CFG.API, new Blob([body], { type: "text/plain;charset=utf-8" })); return; }
+    fetch(CFG.API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body, keepalive: true }).catch(function () {});
+  } catch (e) { /* counts are best effort */ }
+}
+addEventListener("pagehide", function () { flushCounts(true); });
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flushCounts(true); });
+
+/* ---------------------------------------------------------------- plan and progress */
+function intakeDone() { return E.INTAKE_ORDER.every(function (k) { return k === "data" ? intake.data.length > 0 : !!intake[k]; }); }
+function plan() { return E.planQuestions(intake, answers); }
+function estimateTotal() {
+  if (!intakeDone()) return 25;
+  var p = plan();
+  if (E.validAnswer("A1", answers.A1)) return p.total;
+  var guess = {}; for (var k in answers) guess[k] = answers[k];
+  guess.A1 = "Y"; guess.A1b = ["Other"];
+  return E.planQuestions(intake, guess).total;
+}
+function stepNumber() { return history.length + 1; }
+
+/* ---------------------------------------------------------------- the sky (canvas) */
+var S = [], par = [], M = [], lines = [], B = [], X = [], starIds = [], starAns = [];
+var cam = { x: 0, y: 0, z: 1.25 }, anim = null, layers = [], seed = 11, px = 0, py = 0, fin = false, bF = 0, webT = 0, slow = 0, t0 = 0, last = 0;
+function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+function size() { W = stage.clientWidth || 600; H = stage.clientHeight || 600; c.width = W * dpr; c.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+function buildSky() { var n = [230, 170, 120], d = [.15, .4, .7], r = [.7, 1.1, 1.7]; for (var l = 0; l < 3; l++) { var a = []; for (var i = 0; i < n[l]; i++) a.push({ x: (rnd() - .5) * 5000, y: (rnd() - .5) * 3200, r: r[l] * (.6 + rnd() * .9), p: rnd() * 6.28 }); layers.push({ d: d[l], s: a }); } }
+function ease(k) { return k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; }
+function fly(to, dur, dip, seg, cb) {
+  if (plain) { cam.x = to.x; cam.y = to.y; cam.z = to.z; if (seg != null) lines[seg] = 1; anim = null; if (cb) cb(); return; }
+  anim = { a: { x: cam.x, y: cam.y, z: cam.z }, b: to, t: 0, dur: dur, dip: dip, seg: seg, cb: cb };
+}
+function focusOn(i) { return { x: S[i][0], y: S[i][1], z: 3.1 }; }
+function good(code, id) { return code === "Y" || code === "P" || Array.isArray(code) || (id === "A1" && code === "N"); }
+function goodAt(i) { return good(starAns[i], starIds[i]); }
+function nextPos() {
+  var x = 7;
+  for (var k = 0; k < starAns.length; k++) x = (x * 31 + (goodAt(k) ? 1 : 2) * (k + 3)) % 9973;
+  function r() { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }
+  r(); r();
+  var lastGood = goodAt(starAns.length - 1);
+  var cx = 0, cy = 0; S.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= S.length; cy /= S.length;
+  var nx = 0, ny = 0, bs = -1e9;
+  for (var t = 0; t < 60; t++) {
+    var a2 = S[Math.floor(r() * S.length)], ang = r() * 6.283, d = 125 + r() * 120, qx = a2[0] + Math.cos(ang) * d, qy = a2[1] + Math.sin(ang) * d;
+    if (!lastGood) { qx += (qx - cx) * .12; qy += (qy - cy) * .12; }
+    var md = 1e9; for (var j = 0; j < S.length; j++) md = Math.min(md, Math.hypot(S[j][0] - qx, S[j][1] - qy));
+    var sc = (md < 115 ? -1e6 : 0) - Math.hypot(qx - cx, qy - cy) * .4 + r() * 40;
+    if (sc > bs) { bs = sc; nx = qx; ny = qy; }
+  }
+  var pj = 0, pd = 1e9; for (var j2 = 0; j2 < S.length; j2++) { var dd = Math.hypot(S[j2][0] - nx, S[j2][1] - ny); if (dd < pd) { pd = dd; pj = j2; } }
+  par[S.length] = pj; M[S.length] = .45 + r() * .55;
+  return [Math.round(nx), Math.round(ny)];
+}
+function addStub(i) {
+  var ok = goodAt(i);
+  var base = S[i + 1] ? Math.atan2(S[i + 1][1] - S[i][1], S[i + 1][0] - S[i][0]) : (par[i] != null ? Math.atan2(S[i][1] - S[par[i]][1], S[i][0] - S[par[i]][0]) : 0);
+  var x = (i * 53 + (ok ? 11 : 29) + Math.round(S[i][0])) % 97, side = x % 2 ? 1 : -1, off = 1.7 + (x % 7) * .1, L = (ok ? 55 : 85) + (x % 5) * 8, a = base + side * off;
+  B.push({ from: i, x: S[i][0] + Math.cos(a) * L, y: S[i][1] + Math.sin(a) * L, t0: performance.now() / 1000, dim: ok });
+}
+/** Shows the star for question id, adding it if needed, and flies to it. */
+function showStar(id, cb) {
+  var i = starIds.indexOf(id);
+  if (i < 0) {
+    i = starIds.length;
+    starIds.push(id);
+    if (i === 0) { S = [[0, 0]]; par = [null]; M = [.85]; fly(focusOn(0), 2.2, .5, null, cb); return; }
+    S.push(nextPos());
+    B = B.filter(function (b) { return b.from !== i - 1; });
+    addStub(i - 1);
+    fly(focusOn(i), 2.0, 1.0, i - 1, cb);
+    return;
+  }
+  fly(focusOn(i), 1.2, .2, null, cb);
+}
+/** Removes stars after index keep-1 (used by Back). */
+function trimStars(keep) {
+  starIds.length = keep; starAns.length = keep; S.length = keep; par.length = keep; M.length = keep;
+  lines.length = Math.max(0, keep - 1);
+  B = B.filter(function (b) { return b.from < keep - 1; });
+}
+function fitView(centerFrac, heightFrac, dur, cb) {
+  if (!S.length) { if (cb) cb(); return; }
+  var mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
+  S.forEach(function (p) { mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
+  var hw = (mxx - mnx) / 2 + 90, hh = (mxy - mny) / 2 + 60;
+  var z = Math.min(W * .45 / hw, H * heightFrac / 2 / hh, 2.2);
+  var ay = H * .34;
+  fly({ x: (mnx + mxx) / 2, y: (mny + mxy) / 2 + (ay - H * centerFrac) / z, z: z }, dur, 0, null, cb);
+}
+function closeLoop() {
+  var pairs = [];
+  for (var i = 0; i < S.length; i++) for (var j = i + 1; j < S.length; j++) if (par[j] !== i && par[i] !== j) pairs.push([i, j, Math.hypot(S[i][0] - S[j][0], S[i][1] - S[j][1])]);
+  pairs.sort(function (a, b) { return a[2] - b[2]; });
+  X = pairs.slice(0, 1); fin = true;
+}
+function glow(x, y, r, col, a) { var gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col.replace("A", a)); gr.addColorStop(1, col.replace("A", 0)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); }
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (plain || document.hidden || !inView || stage.hasAttribute("inert")) { last = ts; return; }
+  var raw = (ts - last) / 1000 || 0;
+  if (anim) { if (raw > .06) { slow++; if (slow > 25) { setPlain(true, true); return; } } else if (slow > 0) slow -= .25; }
+  var dt = Math.min(.05, raw); last = ts; var t = (ts - t0) / 1000;
+  if (anim) {
+    anim.t += dt / anim.dur; var k = Math.min(1, anim.t), e = ease(k);
+    cam.x = anim.a.x + (anim.b.x - anim.a.x) * e; cam.y = anim.a.y + (anim.b.y - anim.a.y) * e;
+    cam.z = anim.a.z + (anim.b.z - anim.a.z) * e - anim.dip * Math.sin(Math.PI * k) * Math.min(1, anim.a.z);
+    if (anim.seg != null) lines[anim.seg] = e;
+    if (k >= 1) { if (anim.seg != null) lines[anim.seg] = 1; var cb = anim.cb; anim = null; if (cb) cb(); }
+  }
+  bF = fin ? Math.min(1, bF + dt / 1.4) : Math.max(0, bF - dt / 0.6);
+  webT = fin ? Math.min(1, webT + dt / 2.8) : 0;
+  var ay = H * .34, ax = W / 2;
+  var gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#050a17"); gr.addColorStop(1, "#0f1c38"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (var l = 0; l < 3; l++) {
+    var Ly = layers[l], sc = Math.max(.25, 1 + (cam.z - 1) * Ly.d); g.fillStyle = "#fff";
+    for (var i = 0; i < Ly.s.length; i++) {
+      var s = Ly.s[i], x = ax + (s.x - (cam.x + px) * Ly.d) * sc, y = ay + (s.y - (cam.y + py) * Ly.d) * sc;
+      if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
+      g.globalAlpha = (.35 + l * .25) * (.7 + .3 * Math.sin(t * 1.3 + s.p)); g.beginPath(); g.arc(x, y, s.r * (.8 + .2 * sc), 0, 6.283); g.fill();
+    }
+  }
+  g.globalAlpha = 1; var z = cam.z;
+  function P(i) { return [ax + (S[i][0] - cam.x) * z, ay + (S[i][1] - cam.y) * z]; }
+  g.lineWidth = 1.6;
+  for (var j = 1; j < S.length; j++) { var p = lines[j - 1] || 0; if (p <= 0 || par[j] == null) continue; var a = P(par[j]), b = P(j); g.strokeStyle = "rgba(226,188,104,.85)"; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p); g.stroke(); }
+  g.lineWidth = 1;
+  if (webT > 0) { g.strokeStyle = "rgba(226,188,104," + (.7 * webT) + ")"; for (var q = 0; q < X.length; q++) { var a3 = P(X[q][0]), b3 = P(X[q][1]); g.beginPath(); g.moveTo(a3[0], a3[1]); g.lineTo(a3[0] + (b3[0] - a3[0]) * webT, a3[1] + (b3[1] - a3[1]) * webT); g.stroke(); } }
+  var now = ts / 1000;
+  for (var m = 0; m < B.length; m++) {
+    var bb = B[m], al = Math.min(1, Math.max(0, (now - bb.t0) / 1.4)) * (1 - bF); if (al <= 0 || !S[bb.from]) continue;
+    var a4 = P(bb.from), bx = ax + (bb.x - cam.x) * z, by = ay + (bb.y - cam.y) * z;
+    g.globalAlpha = (bb.dim ? .32 : .65) * al; g.strokeStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(a4[0], a4[1]); g.lineTo(a4[0] + (bx - a4[0]) * al, a4[1] + (by - a4[1]) * al); g.stroke();
+    g.globalAlpha = bb.dim ? al * .5 : al; glow(bx, by, Math.max(8, 2.2 * z * 3.5), "rgba(224,140,58,A)", .45 * al); g.fillStyle = bb.dim ? "#e2bc68" : "#f0a24a"; g.beginPath(); g.arc(bx, by, Math.max(1.8, 1.4 * z), 0, 6.283); g.fill(); g.globalAlpha = 1;
+  }
+  var curStar = cur.t === "q" ? starIds.indexOf(cur.id) : -1;
+  for (var n = 0; n < S.length; n++) {
+    var qp = P(n), r = Math.max(2.2, Math.min(9, 2.2 * z)) * (.7 + .6 * (M[n] || .8)), code = starAns[n], vis = n === 0 ? 1 : (lines[n - 1] || 0);
+    if (vis <= 0) continue; g.globalAlpha = vis;
+    if (code === undefined) { g.fillStyle = "#fff"; g.beginPath(); g.arc(qp[0], qp[1], r, 0, 6.283); g.fill(); if (n === curStar) glow(qp[0], qp[1], r * (7 + Math.sin(t * 3) * 1.2), "rgba(226,188,104,A)", .55); }
+    else if (code === "Y" || code === "N" && starIds[n] === "A1" || Array.isArray(code)) { glow(qp[0], qp[1], r * 6, "rgba(226,188,104,A)", .6); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(qp[0], qp[1], r * 1.15, 0, 6.283); g.fill(); }
+    else if (code === "P") { glow(qp[0], qp[1], r * 4.5, "rgba(226,188,104,A)", .45); g.strokeStyle = "#f1cd7c"; g.lineWidth = 1.6; g.beginPath(); g.arc(qp[0], qp[1], r * 1.5, 0, 6.283); g.stroke(); g.fillStyle = "#f1cd7c"; g.beginPath(); g.arc(qp[0], qp[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    else { var pu = .75 + .25 * Math.sin(t * 3 + n); glow(qp[0], qp[1], r * 7 * pu, "rgba(224,140,58,A)", .6); g.strokeStyle = "#f0a24a"; g.lineWidth = 2; g.beginPath(); g.arc(qp[0], qp[1], r * 1.8 * pu, 0, 6.283); g.stroke(); g.fillStyle = "#f0a24a"; g.beginPath(); g.arc(qp[0], qp[1], r * .8, 0, 6.283); g.fill(); g.lineWidth = 1; }
+    g.globalAlpha = 1;
+  }
+}
+
+/** Switches between the animated sky and the plain question-by-question view. */
+function setPlain(on, auto) {
+  plain = on;
+  stage.classList.toggle("j-plain", on);
+  var pending = anim && anim.cb;
+  if (anim) { cam.x = anim.b.x; cam.y = anim.b.y; cam.z = anim.b.z; if (anim.seg != null) lines[anim.seg] = 1; anim = null; }
+  if (on) { lines = lines.map(function () { return 1; }); }
+  else {
+    size();
+    if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) { cam.x = S[i][0]; cam.y = S[i][1]; cam.z = 3.1; } }
+    else if (cur.t === "contact") fitView(.15, .26, .01, null);
+    else if (cur.t === "done") fitView(.3, .46, .01, null);
+  }
+  if (pending) pending(); else render(true);
+  if (auto) announce("Switched to the plain view to keep things quick on this device.");
+}
+
+/* ---------------------------------------------------------------- rendering */
+function topBar() {
+  var h = '<div class="j-top"><span class="j-qn">';
+  if (cur.t === "i" || cur.t === "q") h += "Question " + stepNumber() + " of about " + estimateTotal();
+  else if (cur.t === "contact") h += "Last step";
+  else h += "Free assessment";
+  h += "</span><span class=\"j-tools\">";
+  if (history.length && (cur.t === "i" || cur.t === "q" || cur.t === "contact")) h += '<button type="button" class="j-link" id="j-back">Back</button>';
+  if (!reduceMotion && cur.t !== "sending") h += '<button type="button" class="j-link" id="j-motion">' + (plain ? "Show the stars" : "Skip the animation") + "</button>";
+  return h + "</span></div>";
+}
+function bindTop() {
+  var b = $("j-back"); if (b) b.onclick = goBack;
+  var m = $("j-motion"); if (m) m.onclick = function () { setPlain(!plain, false); };
+}
+function setCard(html, cls) {
+  card.className = "j-card" + (cls ? " " + cls : "");
+  card.innerHTML = html;
+  bindTop();
+}
+function focusHeading() { var h = card.querySelector("[data-focus]"); if (h) { try { h.focus({ preventScroll: true }); } catch (e) { h.focus(); } } }
+
+function render(keepFocus) {
+  var st = cur.t;
+  if (st === "intro") return renderIntro();
+  if (st === "i") return renderIntake(keepFocus);
+  if (st === "q") return renderQuestion(keepFocus);
+  if (st === "contact") return renderContact(keepFocus);
+  if (st === "sending") return renderSending();
+  if (st === "done") return renderDoneCard();
+  if (st === "error") return renderError();
+}
+
+function renderIntro() {
+  setCard(topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>Where does your organization stand on technology and AI?</h2>' +
+    '<p class="j-sub">About 25 short questions on your accounts, data and AI use. About 8 minutes. Each answer lights a star, and your report is emailed to you at the end.</p>' +
+    '<div class="j-row"><button type="button" class="j-solid" id="j-go">Begin</button></div>' +
+    '<p class="j-fine">Your answers stay in this browser tab until you send them at the end. If you leave early, nothing is saved.</p>');
+  $("j-go").onclick = begin;
+}
+
+function begin() {
+  count("start");
+  cur = { t: "i", i: 0 };
+  render();
+  focusHeading();
+}
+
+var INTAKE_FIELD = { 0: "org", 1: "size", 2: "data", 3: "it", 4: "priority" };
+function renderIntake(keepFocus) {
+  var i = cur.i, q = E.CONTENT.intake[i], key = INTAKE_FIELD[i], keys = E.INTAKE_KEYS[key];
+  count("reach", INTAKE_IDS[i]);
+  var h = topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>' + esc(q.question) + "</h2>";
+  if (q.multi) {
+    h += '<div class="j-opts" role="group" aria-label="' + esc(q.question) + '">';
+    keys.forEach(function (k, n) { var on = multiPick.indexOf(k) >= 0; h += '<button type="button" class="j-opt" data-k="' + k + '" aria-pressed="' + on + '">' + esc(q.choices[n]) + "</button>"; });
+    h += '</div><div class="j-row"><button type="button" class="j-solid" id="j-next"' + (multiPick.length ? "" : " disabled") + ">Continue</button></div>";
+  } else {
+    h += '<div class="j-opts">';
+    keys.forEach(function (k, n) { h += '<button type="button" class="j-opt" data-k="' + k + '"' + (prevPick === k ? ' aria-current="true"' : "") + ">" + esc(q.choices[n]) + "</button>"; });
+    h += "</div>";
+  }
+  setCard(h, "tall");
+  if (q.multi) {
+    each(card.querySelectorAll(".j-opt"), function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute("data-k");
+        if (k === "none") multiPick = multiPick.indexOf("none") >= 0 ? [] : ["none"];
+        else { multiPick = multiPick.filter(function (x) { return x !== "none"; }); var at = multiPick.indexOf(k); if (at >= 0) multiPick.splice(at, 1); else multiPick.push(k); }
+        each(card.querySelectorAll(".j-opt"), function (o) { o.setAttribute("aria-pressed", multiPick.indexOf(o.getAttribute("data-k")) >= 0 ? "true" : "false"); });
+        $("j-next").disabled = !multiPick.length;
+      };
+    });
+    $("j-next").onclick = function () { intake.data = keys.filter(function (k) { return multiPick.indexOf(k) >= 0; }); advance(); };
+  } else {
+    each(card.querySelectorAll(".j-opt"), function (b) { b.onclick = function () { intake[key] = b.getAttribute("data-k"); advance(); }; });
+  }
+  if (!keepFocus) { focusHeading(); announce("Question " + stepNumber() + " of about " + estimateTotal() + "."); }
+}
+
+var CODES = [["Y", "Yes"], ["P", "Partly"], ["N", "No"], ["S", "Not sure"]];
+function renderQuestion(keepFocus) {
+  var id = cur.id, q = E.q(id);
+  count("reach", id);
+  var h = topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>' + esc(q.question) + "</h2>";
+  if (id === "A1b") {
+    h += '<div class="j-opts j-two" role="group" aria-label="' + esc(q.question) + '">';
+    q.choices.forEach(function (ch) { h += '<button type="button" class="j-opt" data-k="' + esc(ch) + '" aria-pressed="' + (multiPick.indexOf(ch) >= 0) + '">' + esc(ch) + "</button>"; });
+    h += '</div><div class="j-row"><button type="button" class="j-solid" id="j-next"' + (multiPick.length ? "" : " disabled") + ">Continue</button></div>";
+  } else {
+    var codes = id === "A1" ? [["Y", "Yes"], ["N", "No"], ["S", "Not sure"]] : CODES;
+    h += '<div class="j-row j-ans">';
+    codes.forEach(function (cd) { h += '<button type="button" data-v="' + cd[0] + '"' + (prevPick === cd[0] ? ' aria-current="true"' : "") + ">" + cd[1] + "</button>"; });
+    h += "</div>";
+  }
+  setCard(h, id === "A1b" ? "tall" : "");
+  if (id === "A1b") {
+    each(card.querySelectorAll(".j-opt"), function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute("data-k"), at = multiPick.indexOf(k);
+        if (at >= 0) multiPick.splice(at, 1); else multiPick.push(k);
+        b.setAttribute("aria-pressed", at < 0 ? "true" : "false");
+        $("j-next").disabled = !multiPick.length;
+      };
+    });
+    $("j-next").onclick = function () { answerQ(q.choices.filter(function (ch) { return multiPick.indexOf(ch) >= 0; })); };
+  } else {
+    each(card.querySelectorAll(".j-ans button"), function (b) { b.onclick = function () { answerQ(b.getAttribute("data-v")); }; });
+  }
+  if (!keepFocus) { focusHeading(); announce("Question " + stepNumber() + " of about " + estimateTotal() + "."); }
+}
+
+function hideCard() { card.className = "j-card off"; }
+
+/** Moves to whatever comes after the current step. */
+function advance() {
+  history.push(cur.t === "i" ? { t: "i", i: cur.i } : { t: "q", id: cur.id });
+  prevPick = null; multiPick = [];
+  if (cur.t === "i" && cur.i < 4) {
+    cur = { t: "i", i: cur.i + 1 };
+    if (cur.i === 2) multiPick = intake.data.slice();
+    render(); return;
+  }
+  var p = plan();
+  if (p.next) { goQuestion(p.next); return; }
+  goContact();
+}
+function goQuestion(id) {
+  cur = { t: "q", id: id };
+  if (id === "A1b" && Array.isArray(answers.A1b)) multiPick = answers.A1b.slice();
+  if (plain) { showStar(id, null); render(); return; }
+  hideCard();
+  showStar(id, function () { render(); });
+}
+function answerQ(v) {
+  answers[cur.id] = v;
+  var i = starIds.indexOf(cur.id); if (i >= 0) starAns[i] = v;
+  advance();
+}
+function goContact() {
+  cur = { t: "contact" };
+  flushCounts(false);
+  closeLoop();
+  if (plain) { render(); return; }
+  hideCard();
+  fitView(.15, .26, 3.0, function () { render(); });
+}
+
+function goBack() {
+  if (!history.length) return;
+  if (cur.t === "q") { var i = starIds.indexOf(cur.id); if (i >= 0) trimStars(i); }
+  if (cur.t === "contact") { fin = false; X = []; }
+  var prev = history.pop();
+  multiPick = [];
+  if (prev.t === "i") {
+    var key = INTAKE_FIELD[prev.i];
+    prevPick = key === "data" ? null : intake[key];
+    if (key === "data") multiPick = intake.data.slice();
+    if (key === "data") intake.data = []; else intake[key] = null;
+    cur = { t: "i", i: prev.i };
+    if (!plain && S.length === 0) fly({ x: 0, y: 0, z: 1.25 }, 1.2, 0, null, null);
+    render(); return;
+  }
+  var v = answers[prev.id];
+  delete answers[prev.id];
+  var si = starIds.indexOf(prev.id); if (si >= 0) { starAns.length = si; B = B.filter(function (b) { return b.from < si; }); }
+  prevPick = Array.isArray(v) ? null : v;
+  if (Array.isArray(v)) multiPick = v.slice();
+  cur = { t: "q", id: prev.id };
+  if (plain) { render(); return; }
+  hideCard();
+  showStar(prev.id, function () { render(); });
+}
+
+/* ---------------------------------------------------------------- contact, consent and the bot check */
+function field(id, label, type, val, auto) {
+  var err = formErr[id];
+  return '<div class="j-field"><label for="j-' + id + '">' + label + '</label><input id="j-' + id + '" type="' + type + '" value="' + esc(val) + '" autocomplete="' + auto + '"' +
+    (err ? ' aria-invalid="true" aria-describedby="j-' + id + '-err"' : "") + ' required>' + (err ? '<div class="j-err" id="j-' + id + '-err">' + esc(err) + "</div>" : "") + "</div>";
+}
+function renderContact(keepFocus) {
+  var h = topBar() + '<h2 class="j-qt" tabindex="-1" data-focus>Where should I send your report?</h2>' +
+    '<form id="j-form" novalidate>' +
+    field("name", "Your name", "text", form.name, "name") +
+    field("email", "Email", "email", form.email, "email") +
+    field("org", "Organization name", "text", form.org, "organization") +
+    '<div class="hp" aria-hidden="true"><label for="j-website">Website</label><input id="j-website" type="text" tabindex="-1" autocomplete="off"></div>' +
+    '<label class="chk j-consent"><input type="checkbox" id="j-consent"' + (form.consent ? " checked" : "") + (formErr.consent ? ' aria-invalid="true" aria-describedby="j-consent-err"' : "") + "><span>" + esc(CFG.CONSENT) +
+    ' See the <a href="/privacy/" target="_blank" rel="noopener">privacy page<span class="sr-only"> (opens in a new tab)</span></a>.</span></label>' +
+    (formErr.consent ? '<div class="j-err" id="j-consent-err">' + esc(formErr.consent) + "</div>" : "") +
+    '<div id="j-ts" class="j-ts"></div>' +
+    (formMsg ? '<div class="j-err j-formmsg" role="alert">' + formMsg + "</div>" : "") +
+    '<div class="j-row"><button type="submit" class="j-solid" id="j-send">Send my report</button></div>' +
+    '<p class="j-fine">Your report appears on this page and arrives by email with a PDF copy.</p></form>';
+  setCard(h, "tall");
+  function clearErr(k, el) { if (!formErr[k]) return; delete formErr[k]; el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); var m = $("j-" + k + "-err"); if (m) m.parentNode.removeChild(m); }
+  ["name", "email", "org"].forEach(function (k) { $("j-" + k).oninput = function () { form[k] = this.value; clearErr(k, this); }; });
+  $("j-consent").onchange = function () { form.consent = this.checked; if (this.checked) clearErr("consent", this); };
+  $("j-form").onsubmit = function (ev) { ev.preventDefault(); submit(); };
+  mountTurnstile();
+  if (!keepFocus) { focusHeading(); announce("Last step: your contact details."); }
+}
+function loadTurnstile(cb) {
+  if (window.turnstile) { cb(); return; }
+  if (tsState === "loading") { setTimeout(function () { loadTurnstile(cb); }, 200); return; }
+  tsState = "loading";
+  var s = document.createElement("script"); s.src = CFG.TURNSTILE_JS; s.async = true;
+  s.onload = function () { tsState = "ready"; cb(); };
+  s.onerror = function () { tsState = "failed"; };
+  document.head.appendChild(s);
+}
+function tokenFresh() { return !!tsToken && Date.now() - tsAt < 270000; }
+function mountTurnstile() {
+  if (tokenFresh()) { var done = $("j-ts"); if (done) done.innerHTML = '<p class="j-fine">Security check complete.</p>'; return; }
+  loadTurnstile(function () {
+    var box = $("j-ts"); if (!box || !window.turnstile) return;
+    if (tsWidget !== null) { try { window.turnstile.remove(tsWidget); } catch (e) {} tsWidget = null; }
+    tsToken = "";
+    tsWidget = window.turnstile.render(box, {
+      sitekey: CFG.SITEKEY, theme: "dark", size: "flexible", action: "assessment",
+      callback: function (t) { tsToken = t; tsAt = Date.now(); },
+      "expired-callback": function () { tsToken = ""; },
+      "error-callback": function () { tsToken = ""; }
+    });
+  });
+}
+function validEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); }
+function submit() {
+  form.name = $("j-name").value.trim(); form.email = $("j-email").value.trim(); form.org = $("j-org").value.trim(); form.consent = $("j-consent").checked;
+  formErr = {}; formMsg = "";
+  if (!form.name) formErr.name = "Please enter your name.";
+  if (!validEmail(form.email)) formErr.email = "Please enter a valid email address.";
+  if (!form.org) formErr.org = "Please enter your organization name.";
+  if (!form.consent) formErr.consent = "Please tick the box to receive your report.";
+  if (Object.keys(formErr).length) {
+    renderContact(true);
+    var first = card.querySelector("[aria-invalid=true]"); if (first) first.focus();
+    announce("Please fix the marked fields.");
+    return;
+  }
+  if (!tokenFresh() && tsState !== "failed") {
+    if (tsToken) { tsToken = ""; }
+    formMsg = "Please wait for the security check above the button to finish, then send again.";
+    renderContact(true); announce(formMsg); return;
+  }
+  var body = {
+    action: "submit", botToken: tsToken,
+    payload: { intake: intake, answers: answers, contact: { name: form.name, email: form.email, organization: form.org }, consent: true, source: source, inPerson: inPerson, hp: ($("j-website") || {}).value || "" }
+  };
+  cur = { t: "sending" };
+  render();
+  post(body).then(onResult, function () { showError("network"); });
+}
+function post(body) {
+  var ctl = window.AbortController ? new AbortController() : null;
+  var timer = setTimeout(function () { if (ctl) ctl.abort(); }, CFG.SUBMIT_TIMEOUT_MS);
+  return fetch(CFG.API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
+    .then(function (r) { clearTimeout(timer); return r.json(); }, function (e) { clearTimeout(timer); throw e; });
+}
+function onResult(r) {
+  if (!r || typeof r !== "object") { showError("network"); return; }
+  if (r.ok) { result = r; resendToken = r.resendToken || ""; showDone(); return; }
+  tsToken = "";
+  if (r.error === "contact" || r.error === "consent" || r.error === "botcheck" || r.error === "limit") {
+    formErr = {}; formMsg = esc(r.message || "Please check the form and try again.");
+    if (r.error === "limit") formMsg += ' Or <a href="' + CFG.BOOK + '">book a free meeting</a>.';
+    cur = { t: "contact" }; renderContact(true);
+    var m = card.querySelector(".j-formmsg"); if (m) m.setAttribute("tabindex", "-1"), m.focus();
+    return;
+  }
+  showError(r.error || "server", r.message);
+}
+
+/* ---------------------------------------------------------------- sending, errors and results */
+var sendTimer = null;
+function renderSending() {
+  var steps = ["Scoring your answers", "Writing your report", "Building your PDF copy", "Sending your email"], k = 0;
+  setCard('<div class="j-top"><span class="j-qn">Preparing your report</span></div><h2 class="j-qt" tabindex="-1" data-focus><span id="j-step">' + steps[0] + '</span><span class="j-dots" aria-hidden="true">...</span></h2><p class="j-sub">This usually takes 10 to 30 seconds. Please keep this page open.</p>');
+  focusHeading(); announce("Preparing your report. This usually takes 10 to 30 seconds.");
+  clearInterval(sendTimer);
+  sendTimer = setInterval(function () { if (cur.t !== "sending") { clearInterval(sendTimer); return; } k = Math.min(k + 1, steps.length - 1); var s = $("j-step"); if (s) s.textContent = steps[k]; }, 5000);
+}
+var errInfo = { kind: "", msg: "" };
+function showError(kind, msg) { clearInterval(sendTimer); tsToken = ""; errInfo = { kind: kind, msg: msg || "" }; cur = { t: "error" }; render(); }
+function renderError() {
+  setCard('<div class="j-top"><span class="j-qn">Something went wrong</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your report could not be prepared right now.</h2>' +
+    '<p class="j-sub">' + esc(errInfo.msg || "The connection dropped or the service is busy.") + " Your answers are still here, so you can try again. If it keeps failing, call " + CFG.PHONE + ' or email <a href="mailto:' + CFG.EMAIL + '">' + CFG.EMAIL + "</a>.</p>" +
+    '<div class="j-row"><button type="button" class="j-solid" id="j-retry">Try again</button><a href="tel:+18702152008">Call ' + CFG.PHONE + "</a></div>", "tall");
+  $("j-retry").onclick = function () { cur = { t: "contact" }; formMsg = ""; render(); };
+  focusHeading(); announce("Your report could not be prepared. You can try again.");
+}
+function showDone() {
+  clearInterval(sendTimer);
+  cur = { t: "done" };
+  renderResults();
+  if (plain) { renderDoneCard(); return; }
+  hideCard();
+  fitView(.3, .46, 2.4, function () { renderDoneCard(); });
+}
+function lit() { var n = 0; for (var i = 0; i < starAns.length; i++) if (goodAt(i)) n++; return n; }
+function renderDoneCard() {
+  var rep = result.report;
+  var html = '<div class="j-top"><span class="j-qn">Your constellation</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your level: ' + esc(rep.level) + "</h2>" +
+    '<p class="j-sub">' + esc(rep.levelLine) + "</p>" +
+    '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free meeting</a></div>';
+  setCard(html);
+  c.setAttribute("aria-hidden", "false"); c.setAttribute("role", "img");
+  c.setAttribute("aria-label", "Your constellation: " + starIds.length + " stars, " + lit() + " lit, " + (starIds.length - lit()) + " marking gaps to close. Your level is " + rep.level + ".");
+  $("j-read").onclick = function (e) { e.preventDefault(); var h = $("results-heading"); var sec = $("results-section"); if (sec) sec.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" }); if (h) setTimeout(function () { h.focus({ preventScroll: true }); }, reduceMotion ? 0 : 500); };
+  focusHeading();
+  announce("Your results are ready. Your level is " + rep.level + ".");
+}
+function emailLine() {
+  var r = result, to = esc(form.email);
+  if (r.queued || r.emailStatus === "queued") return "Today's reports are full, so yours is queued and will be emailed to " + to + " tomorrow morning.";
+  if (r.emailStatus === "failed") return "The email to " + to + " could not be sent. Check the address below, or call " + CFG.PHONE + ".";
+  return "This report and a PDF copy were emailed to " + to + ". If it is not in your inbox in a few minutes, check your spam folder.";
+}
+function renderResults() {
+  var rep = result.report;
+  var sec = $("results-section");
+  if (!sec) {
+    sec = document.createElement("section"); sec.id = "results-section"; sec.className = "res-sec";
+    var js = $("journey-section"); js.parentNode.insertBefore(sec, js.nextSibling);
+  }
+  var h = '<div class="wrap"><div class="eyebrow">Your results</div><h2 id="results-heading" tabindex="-1">Your level: ' + esc(rep.level) + '</h2><p class="lede">' + esc(rep.levelLine) + "</p>";
+  h += '<p class="res-email" id="res-email">' + emailLine() + "</p>";
+  if (resendToken && !resendUsed) h += '<details class="res-fix"' + (result.emailStatus === "failed" ? " open" : "") + '><summary>Wrong email address? Correct it</summary><form id="res-form" novalidate><label for="res-addr">Correct email address</label><input id="res-addr" type="email" autocomplete="email" value="' + esc(form.email) + '"><div class="j-err" id="res-err" role="alert"></div><button type="submit" class="btn">Send it there instead</button></form></details>';
+  h += '<div class="grid g2 res-lines"><div class="card"><span class="tag">IT</span><h3>' + esc(rep.it.level) + "</h3><p class=\"muted\">" + esc(rep.it.line) + '</p></div><div class="card"><span class="tag">AI</span><h3>' + esc(rep.ai.level || "Not scored") + '</h3><p class="muted">' + esc(rep.ai.line) + "</p></div></div>";
+  if (rep.doingWell && rep.doingWell.length) { h += '<h3 class="res-h">What you are doing well</h3><ul class="bel">'; rep.doingWell.forEach(function (d) { h += "<li>" + esc(d) + "</li>"; }); h += "</ul>"; }
+  if (rep.gaps && rep.gaps.length) {
+    h += '<h3 class="res-h">Your top ' + (rep.gaps.length === 1 ? "gap" : rep.gaps.length + " gaps") + " to close first</h3>";
+    rep.gaps.forEach(function (gp, n) { h += '<div class="card gold res-gap"><span class="tag">Gap ' + (n + 1) + "</span><h4>" + esc(gp.label.charAt(0).toUpperCase() + gp.label.slice(1)) + "</h4><p>" + esc(gp.plain) + '</p><p class="muted"><b>Why it matters:</b> ' + esc(gp.matters) + "</p><p><b>First fix:</b> " + esc(gp.fix) + "</p></div>"; });
+  } else if (rep.noGaps) h += "<p>" + esc(rep.noGaps) + "</p>";
+  if (rep.remainingLine) h += '<p class="res-more">' + esc(rep.remainingLine) + "</p>";
+  if (rep.roiLine) h += "<p>" + esc(rep.roiLine) + "</p>";
+  h += '<div class="card res-next"><p>' + esc(rep.nextStep).replace(/booking link\.?$/i, "") + '</p><div class="btns"><a class="btn" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free meeting</a></div><p class="small">' + esc(rep.recordingNotice) + "</p></div>";
+  h += '<p class="small">' + esc(rep.aiStatement) + " " + esc(rep.disclaimer) + "</p></div>";
+  sec.innerHTML = h;
+  var f = $("res-form");
+  if (f) f.onsubmit = function (ev) {
+    ev.preventDefault();
+    var addr = $("res-addr").value.trim(), err = $("res-err");
+    if (!validEmail(addr)) { err.textContent = "Please enter a valid email address."; return; }
+    var btn = f.querySelector("button"); btn.disabled = true; btn.textContent = "Sending...";
+    post({ action: "resend", token: resendToken, email: addr }).then(function (r) {
+      resendUsed = true;
+      if (r && r.ok) { form.email = addr; result.emailStatus = r.emailStatus; result.queued = r.queued; renderResults(); var el = $("res-email"); if (el) { el.setAttribute("tabindex", "-1"); el.focus(); } announce("Sent. " + el.textContent); }
+      else { btn.disabled = false; btn.textContent = "Send it there instead"; err.textContent = (r && r.message) || "That did not work. Please reply to the email from Jared, or call " + CFG.PHONE + "."; }
+    }, function () { btn.disabled = false; btn.textContent = "Send it there instead"; err.textContent = "The connection dropped. Please try again."; });
+  };
+}
+
+/* ---------------------------------------------------------------- start */
+if (window.ResizeObserver) new ResizeObserver(size).observe(stage); else addEventListener("resize", size);
+if (window.IntersectionObserver) new IntersectionObserver(function (e) { inView = e[0].isIntersecting; }).observe(stage);
+stage.addEventListener("pointermove", function (e) { var r = stage.getBoundingClientRect(); px = ((e.clientX - r.left) / W - .5) * 70; py = ((e.clientY - r.top) / H - .5) * 40; });
+buildSky(); size(); render();
+requestAnimationFrame(function (ts) { t0 = ts; last = ts; frame(ts); });
+
+/* test hook for the local test runner only */
+if (window.__JWCA_TEST) window.__JWCA_TEST.api = { state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, plain: plain, result: result }; } };
 })();
 
-(function(){var t=document.getElementById("take"),h=document.getElementById("jhero"),st=document.getElementById("journey");if(!t||!h||!st)return;
-function go(){if(h.classList.contains("gone"))return;h.classList.add("gone");st.removeAttribute("inert");h.setAttribute("aria-hidden","true");var sec=document.getElementById("journey-section");if(sec)sec.scrollIntoView({behavior:"smooth",block:"start"});setTimeout(function(){h.style.display="none"},900)}
-t.addEventListener("click",go);
-var links=document.querySelectorAll('a[href="#journey-section"]');for(var i=0;i<links.length;i++)links[i].addEventListener("click",function(e){e.preventDefault();var sec=document.getElementById("journey-section");if(h.classList.contains("gone")){if(sec)sec.scrollIntoView({behavior:"smooth",block:"start"})}else go()});
-if(location.hash==="#journey-section")setTimeout(go,150);
-addEventListener("hashchange",function(){if(location.hash==="#journey-section")go()});})();
+/* Hero: "Take the assessment" fades the hero and opens the stage. */
+(function () {
+  var t = document.getElementById("take"), h = document.getElementById("jhero"), st = document.getElementById("journey");
+  if (!t || !h || !st) return;
+  function go() {
+    if (h.classList.contains("gone")) return;
+    h.classList.add("gone"); st.removeAttribute("inert"); h.setAttribute("aria-hidden", "true");
+    var sec = document.getElementById("journey-section"); if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(function () { h.style.display = "none"; var b = document.getElementById("j-go"); if (b) b.focus({ preventScroll: true }); }, 900);
+  }
+  t.addEventListener("click", go);
+  var links = document.querySelectorAll('a[href="#journey-section"]');
+  for (var i = 0; i < links.length; i++) links[i].addEventListener("click", function (e) { e.preventDefault(); var sec = document.getElementById("journey-section"); if (h.classList.contains("gone")) { if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" }); } else go(); });
+  if (location.hash === "#journey-section") setTimeout(go, 150);
+  addEventListener("hashchange", function () { if (location.hash === "#journey-section") go(); });
+})();
