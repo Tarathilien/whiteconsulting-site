@@ -315,3 +315,16 @@ a.more::after{content:" \2192"}
   .j-stage.j-done:not(.j-plain) .j-card,.j-stage.j-done:not(.j-plain) .j-card.off{left:auto;right:5%;bottom:auto;top:50%;width:min(460px,36%);max-height:80%;transform:translateY(-50%)}
   .j-stage.j-done:not(.j-plain) .j-card.off{transform:translateY(calc(-50% + 16px))}
 }
+
+/* map key and tally on the finished card */
+.j-key{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;padding:0;margin:0 0 12px;font-size:13.5px;color:var(--muted)}
+.j-key li{display:flex;align-items:center;gap:7px}
+.j-key i{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
+.j-key .k-gold{background:#f1cd7c;box-shadow:0 0 8px rgba(226,188,104,.75)}
+.j-key .k-ring{background:#f1cd7c;margin:0 3px;box-shadow:0 0 0 2px #0c162a,0 0 0 3.5px #f1cd7c}
+.j-key .k-amber{background:#f0a24a;margin:0 3px;box-shadow:0 0 0 2px #0c162a,0 0 0 3.5px #f0a24a,0 0 10px rgba(224,140,58,.8)}
+.j-tally{list-style:none;padding:0;margin:0 0 16px;font-size:14.5px}
+.j-tally li{display:flex;justify-content:space-between;gap:14px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+.j-tally b{font-weight:600;color:var(--text,#EAEEF5);white-space:nowrap}
+.j-tally .j-all{border-bottom:0;padding-top:8px;color:var(--gold);font-weight:600}.j-tally .j-all b{color:var(--gold)}
+@media(max-width:620px){.j-tally{margin-bottom:12px;font-size:13.5px}.j-tally li:not(.j-all){display:none}.j-tally .j-all{padding:2px 0 0}.j-key{font-size:12.5px;margin-bottom:8px}}

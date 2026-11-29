@@ -697,10 +697,21 @@ function showDone() {
   });
 }
 function lit() { var n = 0; for (var i = 0; i < starAns.length; i++) if (goodAt(i)) n++; return n; }
+/** The key and the per-constellation tally shown with the finished map. Shapes differ as well as colors. */
+function mapKey() {
+  var rows = "", tot = 0, ok = 0;
+  GROUPS.forEach(function (gk) {
+    var t = 0, o = 0; for (var m = 0; m < starIds.length; m++) if (starGroup[m] === gk) { t++; if (goodAt(m)) o++; }
+    if (!t) return; tot += t; ok += o;
+    rows += "<li><span>" + esc(groupLabel(gk)) + "</span><b>" + o + " of " + t + "</b></li>";
+  });
+  return '<ul class="j-key" aria-label="How to read the map"><li><i class="k-gold"></i>In place</li><li><i class="k-ring"></i>Partly in place</li><li><i class="k-amber"></i>Not yet in place</li></ul>' +
+    '<ul class="j-tally" aria-label="Stars lit in each constellation">' + rows + '<li class="j-all"><span>All stars lit</span><b>' + ok + " of " + tot + "</b></li></ul>";
+}
 function renderDoneCard() {
   var rep = result.report;
   var html = '<div class="j-top"><span class="j-qn">Charted for ' + esc(form.org) + '</span></div><h2 class="j-qt" tabindex="-1" data-focus>Your level: ' + esc(rep.level) + "</h2>" +
-    '<p class="j-sub">' + esc(rep.levelLine) + "</p>" +
+    '<p class="j-sub">' + esc(rep.levelLine) + "</p>" + mapKey() +
     '<div class="j-row"><a class="j-solid" href="#results-section" id="j-read">Read your results</a><a href="' + esc(rep.bookingUrl || CFG.BOOK) + '">Book a free 20-minute call</a></div>';
   setCard(html);
   c.setAttribute("aria-hidden", "false"); c.setAttribute("role", "img");
@@ -774,7 +785,7 @@ requestAnimationFrame(function (ts) { t0 = ts; last = ts; frame(ts); });
 
 /* test hook for the local test runner only */
 if (window.__JWCA_TEST) window.__JWCA_TEST.api = {
-  state: function () { return { cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, starGroup: starGroup, S: S, par: par, plain: plain, result: result }; },
+  state: function () { return { starAns: starAns, cur: cur, intake: intake, answers: answers, history: history, starIds: starIds, starGroup: starGroup, S: S, par: par, plain: plain, result: result }; },
   styles: function () { var now = performance.now() / 1000; return starIds.map(function (id, n) { return starStyle(n, now); }); }
 };
 })();
