@@ -3,3 +3,10 @@
   Content-Disposition: attachment; filename="Jared White.vcf"
 /assets/*
   Cache-Control: public, max-age=86400
+https://whiteconsulting-site.jaredwhite2005.workers.dev/*
+  X-Robots-Tag: noindex
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
