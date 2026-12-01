@@ -22,7 +22,7 @@ var WORDS = {
   cta: "Book my free 20-minute call",
   care: { "Getting started": "This is a starting point, not a grade. Each gap below comes with a first fix.", "Building": "You have a base to build on. Each gap below comes with a first fix." },
   careShort: { "Getting started": "A starting point, not a grade.", "Building": "A base to build on." },
-  meeting: ["20 minutes on Google Meet, at a time you pick.", "We go through your top gaps together, and you leave with a clear first step.", "No obligation. If a package would help, I will tell you what it covers and what it costs."],
+  meeting: ["20 minutes on Google Meet, at a time you pick.", "I go through your top gaps with you, and you leave with a clear first step.", "No obligation. If a package would help, I will tell you what it covers and what it costs."],
   /* Client results, shown under "Recent work" only with written permission from each client. Empty until permission is in hand. */
   proof: [],
   locked: "Reviewed in the Business Health Check",
@@ -786,7 +786,7 @@ function renderResults() {
   if (rep.remainingLine) h += '<p class="res-more">' + esc(rep.remainingLine) + "</p>";
   if (rep.roiLine) h += "<p>" + esc(rep.roiLine) + "</p>";
   var top = rep.gaps && rep.gaps.length ? rep.gaps[0].label : "";
-  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + "</h3>" + (top ? '<p class="res-first">We will start with ' + esc(top) + ".</p>" : "") + '<div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + WORDS.cta + "</a></div>";
+  h += '<div class="card gold res-cta"><h3>' + esc(rep.nextStep) + "</h3>" + (top ? '<p class="res-first">I will start with ' + esc(top) + ".</p>" : "") + '<div class="btns"><a class="btn" id="res-book" href="' + esc(rep.bookingUrl || CFG.BOOK) + '">' + WORDS.cta + "</a></div>";
   h += '<ul class="res-meet">' + WORDS.meeting.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>";
   if (WORDS.proof.length) h += '<div class="res-proof"><span class="tag">Recent work</span>' + WORDS.proof.map(function (m) { return "<p>" + esc(m) + "</p>"; }).join("") + "</div>";
   h += '<p class="small">' + esc(rep.recordingNotice) + "</p></div>";
