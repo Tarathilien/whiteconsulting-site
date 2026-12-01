@@ -13,3 +13,17 @@
 /Connect /connect/ 301
 /home/ / 301
 /ai-old/ /ai/ 301
+/about-us / 301
+/about-us/ / 301
+/contact-us /connect/ 301
+/contact-us/ /connect/ 301
+/innovation-and-design /services/ 301
+/innovation-and-design/ /services/ 301
+/analytics /services/ 301
+/analytics/ /services/ 301
+/automation /services/ 301
+/automation/ /services/ 301
+/digital-delivery /services/ 301
+/digital-delivery/ /services/ 301
+/ai-new /ai/ 301
+/ai-new/ /ai/ 301
