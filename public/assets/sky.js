@@ -201,11 +201,34 @@
     function placeTap(s, ox, oy, w, h) {
       var p = WCSky.phase(), b = BODY[p];
       var cx = ox + b[0] * s, cy = oy + b[1] * s, size = Math.max(56, b[2] * 2.3 * s);
-      var nav = 0, margin = 8;
-      var inView = cx - size / 2 > margin && cx + size / 2 < w - margin && cy - size / 2 > nav + margin && cy + size / 2 < h - margin;
+      var margin = 8;
+      var inView = cx - size / 2 > margin && cx + size / 2 < w - margin && cy - size / 2 > margin && cy + size / 2 < h - margin;
       tap.classList.toggle("drawn", !inView);
-      if (!inView) { tap.style.width = tap.style.height = "56px"; tap.style.left = (w - 70) + "px"; tap.style.top = "14px"; }
-      else { tap.style.width = tap.style.height = size + "px"; tap.style.left = (cx - size / 2) + "px"; tap.style.top = (cy - size / 2) + "px"; }
+      tap.classList.remove("inline");
+      if (inView) { tap.style.width = tap.style.height = size + "px"; tap.style.left = (cx - size / 2) + "px"; tap.style.top = (cy - size / 2) + "px"; return; }
+      /* The painted sun or moon is cropped off. On phones a small drawn one sits at the end of "Put AI to work." */
+      var d = 48, line = firstLine();
+      if (line && w <= 620) {
+        var hr = hero.getBoundingClientRect();
+        var left = w - d - 14;
+        if (line.right - hr.left + 10 <= left) {
+          tap.classList.add("inline");
+          tap.style.width = tap.style.height = d + "px";
+          tap.style.left = left + "px";
+          tap.style.top = (line.top - hr.top + (line.height - d) / 2) + "px";
+          return;
+        }
+      }
+      tap.style.width = tap.style.height = "56px"; tap.style.left = (w - 70) + "px"; tap.style.top = "14px";
+    }
+    /* The box of the first line of the headline ("Put AI to work.") */
+    function firstLine() {
+      var h1 = hero.querySelector("h1");
+      if (!h1 || !h1.firstChild || !document.createRange) return null;
+      var r = document.createRange();
+      r.selectNodeContents(h1.firstChild);
+      var rects = r.getClientRects();
+      return rects.length ? rects[0] : null;
     }
     function words(p) {
       var t = p === "dusk" ? LABEL_DUSK : LABEL[WCSky.theme()];
@@ -219,6 +242,7 @@
     hero.classList.add("has-sky");
     layout();
     if (window.ResizeObserver) new ResizeObserver(layout).observe(hero); else window.addEventListener("resize", layout);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
 
     /* After the page has loaded, fetch the painting a tap would show, so the switch is instant */
     window.addEventListener("load", function () {
