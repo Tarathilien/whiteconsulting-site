@@ -1,6 +1,11 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample and /sample/* (see run_worker_first in wrangler.jsonc).
+// /sample, /sample/* and /geo.js (see run_worker_first in wrangler.jsonc).
+//
+// /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
+// from the connection, rounded to about 7 miles) so the site can work out local
+// sunrise and sunset for its day and night look (T087, D050). Nothing is stored
+// or logged; the answer is never cached.
 //
 // /sample: count the visit by source, check that the walkthrough app is up,
 // then send a temporary redirect to it. If the app is down, slow, or not
@@ -25,9 +30,29 @@ export default {
     if (url.pathname === "/sample" || url.pathname.startsWith("/sample/")) {
       return sample(request, env, ctx, url);
     }
+    if (url.pathname === "/geo.js") {
+      return geo(request);
+    }
     return env.ASSETS.fetch(request);
   },
 };
+
+function geo(request) {
+  const cf = request.cf || {};
+  const lat = Number.parseFloat(cf.latitude);
+  const lon = Number.parseFloat(cf.longitude);
+  const ok = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  const value = ok ? JSON.stringify({ lat: Math.round(lat * 10) / 10, lon: Math.round(lon * 10) / 10 }) : "null";
+  return new Response(`window.WC_GEO=${value};\n`, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
 
 async function sample(request, env, ctx, url) {
   const counting = request.method === "GET";

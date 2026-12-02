@@ -1,0 +1,237 @@
+/* Day and night look (T087, D050).
+   Loaded in <head> on every page, right after /geo.js, so the right look is chosen before anything is drawn.
+   - The look follows the visitor's local sunrise and sunset: dawn, day, dusk, night.
+     Dawn and day use the ivory palette; dusk and night use the navy palette.
+   - Location: /geo.js sets window.WC_GEO from Cloudflare's approximate location (rounded, never stored).
+     If it is missing, the device's light or dark setting decides.
+   - Tapping the sun or moon in the home painting switches the look until the next sunrise or sunset.
+     That choice is the only thing kept in the browser (localStorage key "wc-sky").
+   - For checking: add ?sky=dawn, ?sky=day, ?sky=dusk or ?sky=night to any address.
+   Plain JavaScript, no libraries. Sun position math: standard NOAA / Meeus approximations. */
+(function () {
+  var root = document.documentElement;
+  var PHASES = { dawn: "light", day: "light", dusk: "dark", night: "dark" };
+  var EDGE = 40 * 60000;   // dawn and dusk run 40 minutes either side of sunrise and sunset
+  var KEY = "wc-sky";
+
+  /* ---------- sun times ---------- */
+  var RAD = Math.PI / 180, DAY = 864e5, J1970 = 2440588, J2000 = 2451545, OBL = RAD * 23.4397, J0 = 0.0009;
+  function toDays(ms) { return ms / DAY - 0.5 + J1970 - J2000; }
+  function fromJulian(j) { return (j + 0.5 - J1970) * DAY; }
+  function sunTimes(ms, lat, lon) {
+    var lw = RAD * -lon, phi = RAD * lat, d = toDays(ms);
+    var n = Math.round(d - J0 - lw / (2 * Math.PI));
+    var ds = J0 + lw / (2 * Math.PI) + n;
+    var M = RAD * (357.5291 + 0.98560028 * ds);
+    var C = RAD * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
+    var L = M + C + RAD * 102.9372 + Math.PI;
+    var dec = Math.asin(Math.sin(OBL) * Math.sin(L));
+    var noon = J2000 + ds + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+    var cosW = (Math.sin(RAD * -0.833) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec));
+    if (cosW > 1) return { polar: "night" };
+    if (cosW < -1) return { polar: "day" };
+    var w = Math.acos(cosW);
+    var set = J2000 + (J0 + (w + lw) / (2 * Math.PI) + n) + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+    var rise = noon - (set - noon);
+    return { rise: fromJulian(rise), set: fromJulian(set) };
+  }
+  function middayOf(ms, offsetDays) {
+    var t = new Date(ms); t.setHours(12, 0, 0, 0); t.setDate(t.getDate() + (offsetDays || 0)); return t.getTime();
+  }
+
+  var geo = window.WC_GEO;
+  if (!geo || typeof geo.lat !== "number" || typeof geo.lon !== "number" || !isFinite(geo.lat) || !isFinite(geo.lon)) geo = null;
+
+  function phaseAt(now) {
+    if (!geo) return null;
+    var t = sunTimes(middayOf(now), geo.lat, geo.lon);
+    if (t.polar) return t.polar;
+    if (now >= t.rise - EDGE && now < t.rise + EDGE) return "dawn";
+    if (now >= t.rise + EDGE && now < t.set - EDGE) return "day";
+    if (now >= t.set - EDGE && now < t.set + EDGE) return "dusk";
+    return "night";
+  }
+  /* The next sunrise or sunset after now. Without a location, the next 7 AM or 7 PM on the device clock. */
+  function nextTurn(now) {
+    var list = [];
+    if (geo) {
+      for (var k = -1; k <= 2; k++) {
+        var t = sunTimes(middayOf(now, k), geo.lat, geo.lon);
+        if (!t.polar) list.push(t.rise, t.set);
+      }
+    }
+    if (!list.length) {
+      for (var j = 0; j <= 1; j++) {
+        var a = new Date(now); a.setDate(a.getDate() + j); a.setHours(7, 0, 0, 0); list.push(a.getTime());
+        var b = new Date(now); b.setDate(b.getDate() + j); b.setHours(19, 0, 0, 0); list.push(b.getTime());
+      }
+    }
+    list.sort(function (x, y) { return x - y; });
+    for (var i = 0; i < list.length; i++) if (list[i] > now + 1000) return list[i];
+    return now + 12 * 3600000;
+  }
+
+  /* ---------- the visitor's own choice ---------- */
+  function readChoice(now) {
+    try {
+      var c = JSON.parse(localStorage.getItem(KEY) || "null");
+      if (c && PHASES[c.p] && c.until > now) return c.p;
+      if (c) localStorage.removeItem(KEY);
+    } catch (e) {}
+    return null;
+  }
+  function saveChoice(p, until) {
+    try { localStorage.setItem(KEY, JSON.stringify({ p: p, until: until })); } catch (e) {}
+  }
+
+  var forced = null;
+  try {
+    var m = /[?&]sky=(dawn|day|dusk|night)\b/.exec(location.search);
+    if (m) forced = m[1];
+  } catch (e) {}
+
+  var mq = window.matchMedia ? matchMedia("(prefers-color-scheme: light)") : null;
+  function devicePhase() { return mq && mq.matches ? "day" : "night"; }
+
+  function decide(now) {
+    if (forced) return { phase: forced, why: "forced" };
+    var c = readChoice(now);
+    if (c) return { phase: c, why: "choice" };
+    var p = phaseAt(now);
+    if (p) return { phase: p, why: "sun" };
+    return { phase: devicePhase(), why: "device" };
+  }
+
+  var state = decide(Date.now());
+  var listeners = [];
+  function apply(s, animate) {
+    var changed = root.getAttribute("data-sky") !== s.phase;
+    if (animate && changed) {
+      root.classList.add("sky-anim");
+      clearTimeout(apply.t); apply.t = setTimeout(function () { root.classList.remove("sky-anim"); }, 2600);
+    }
+    root.setAttribute("data-sky", s.phase);
+    root.setAttribute("data-theme", PHASES[s.phase]);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", PHASES[s.phase] === "light" ? "#FBF7EC" : "#0B1426");
+    state = s;
+    if (changed) for (var i = 0; i < listeners.length; i++) try { listeners[i](s.phase, animate); } catch (e) {}
+  }
+  apply(state, false);
+
+  /* Recheck every minute: the sun keeps moving while the page is open, and a choice expires at the next turn. */
+  setInterval(function () { var s = decide(Date.now()); if (s.phase !== state.phase) apply(s, true); else state = s; }, 60000);
+  if (mq && mq.addEventListener) mq.addEventListener("change", function () { var s = decide(Date.now()); if (s.why === "device") apply(s, true); });
+
+  window.WCSky = {
+    phase: function () { return state.phase; },
+    theme: function () { return PHASES[state.phase]; },
+    onChange: function (fn) { listeners.push(fn); },
+    /* Tap: from a light look go to night, from a dark look go to day, until the next sunrise or sunset. */
+    toggle: function () {
+      var now = Date.now();
+      var target = PHASES[state.phase] === "light" ? "night" : "day";
+      if (forced) { forced = target; apply({ phase: target, why: "forced" }, true); return target; }
+      var sun = phaseAt(now) || devicePhase();
+      if (PHASES[sun] === PHASES[target]) { try { localStorage.removeItem(KEY); } catch (e) {} apply({ phase: sun, why: geo ? "sun" : "device" }, true); return sun; }
+      saveChoice(target, nextTurn(now));
+      apply({ phase: target, why: "choice" }, true);
+      return target;
+    }
+  };
+})();
+
+/* ---------- home painting: the four paintings, cabin lights, chimney smoke and the sun or moon to tap ---------- */
+(function () {
+  if (!window.WCSky) return;
+  var IMG_W = 1672, IMG_H = 941;
+  /* Where things sit in the 1672 by 941 paintings */
+  var BODY = { day: [1391, 120, 46], night: [1386, 121, 48], dawn: [1385, 303, 15], dusk: [1376, 306, 15] };
+  var LABEL = { light: "Tap the sun for night", dark: "Tap the moon for day" };
+  var LABEL_DUSK = "Tap the sun for day";
+
+  function ready(fn) { if (document.readyState !== "loading") fn(); else document.addEventListener("DOMContentLoaded", fn); }
+  ready(function () {
+    var art = document.getElementById("sky-art");
+    if (!art) return;
+    var hero = art.parentNode;
+    var map = hero.querySelector(".sky-map");
+    var tap = hero.querySelector(".sky-tap");
+    var tip = hero.querySelector(".sky-tip");
+    if (!map || !tap || !tip) return;
+    var imgs = {};
+    Array.prototype.forEach.call(art.querySelectorAll("img[data-p]"), function (im) { imgs[im.getAttribute("data-p")] = im; });
+    var small = window.matchMedia && matchMedia("(max-width: 899px)").matches;
+    var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function load(p, cb) {
+      var im = imgs[p]; if (!im) return;
+      var src = im.getAttribute(small ? "data-sm" : "data-src");
+      if (im.getAttribute("src") === src) { if (cb) { if (im.complete) cb(); else im.addEventListener("load", cb, { once: true }); } return; }
+      if (cb) { im.addEventListener("load", cb, { once: true }); im.addEventListener("error", cb, { once: true }); }
+      im.setAttribute("src", src);
+    }
+    function show(p) {
+      Object.keys(imgs).forEach(function (k) { imgs[k].classList.toggle("on", k === p); });
+    }
+
+    /* Keep the overlay layer exactly on top of the painting, which is cropped like background-size: cover */
+    var posX = 0.5, posY = 0.12;
+    function layout() {
+      var w = hero.clientWidth, h = hero.clientHeight;
+      if (!w || !h) return;
+      var cs = getComputedStyle(art);
+      posX = parseFloat(cs.getPropertyValue("--sky-x")) || 0.5;
+      posY = parseFloat(cs.getPropertyValue("--sky-y")) || 0.12;
+      var s = Math.max(w / IMG_W, h / IMG_H);
+      var bw = IMG_W * s, bh = IMG_H * s;
+      var ox = (w - bw) * posX, oy = (h - bh) * posY;
+      map.style.width = bw + "px"; map.style.height = bh + "px";
+      map.style.left = ox + "px"; map.style.top = oy + "px";
+      map.style.setProperty("--s", s);
+      Object.keys(imgs).forEach(function (k) { imgs[k].style.objectPosition = (posX * 100) + "% " + (posY * 100) + "%"; });
+      placeTap(s, ox, oy, w, h);
+    }
+    function placeTap(s, ox, oy, w, h) {
+      var p = WCSky.phase(), b = BODY[p];
+      var cx = ox + b[0] * s, cy = oy + b[1] * s, size = Math.max(56, b[2] * 2.3 * s);
+      var nav = 0, margin = 8;
+      var inView = cx - size / 2 > margin && cx + size / 2 < w - margin && cy - size / 2 > nav + margin && cy + size / 2 < h - margin;
+      tap.classList.toggle("drawn", !inView);
+      if (!inView) { tap.style.width = tap.style.height = "56px"; tap.style.left = (w - 70) + "px"; tap.style.top = "14px"; }
+      else { tap.style.width = tap.style.height = size + "px"; tap.style.left = (cx - size / 2) + "px"; tap.style.top = (cy - size / 2) + "px"; }
+    }
+    function words(p) {
+      var t = p === "dusk" ? LABEL_DUSK : LABEL[WCSky.theme()];
+      tip.textContent = t;
+      tap.setAttribute("aria-label", WCSky.theme() === "light" ? "Switch the site to its night look" : "Switch the site to its daytime look");
+    }
+
+    /* First paint: show the current painting straight away */
+    var first = WCSky.phase();
+    load(first); show(first); words(first);
+    hero.classList.add("has-sky");
+    layout();
+    if (window.ResizeObserver) new ResizeObserver(layout).observe(hero); else window.addEventListener("resize", layout);
+
+    /* After the page has loaded, fetch the painting a tap would show, so the switch is instant */
+    window.addEventListener("load", function () {
+      setTimeout(function () { load(WCSky.theme() === "light" ? "night" : "day"); }, 1200);
+    });
+
+    WCSky.onChange(function (p) {
+      load(p, function () { show(p); });
+      words(p); layout();
+      hero.classList.remove("lit"); void hero.offsetWidth; hero.classList.add("lit");
+      setTimeout(function () { load(WCSky.theme() === "light" ? "night" : "day"); }, 2500);
+    });
+
+    tap.addEventListener("click", function () {
+      hero.classList.add("tapped");
+      WCSky.toggle();
+    });
+
+    /* Show the hint for a few seconds on arrival, then only on hover or focus */
+    if (!reduce) { hero.classList.add("hint"); setTimeout(function () { hero.classList.remove("hint"); }, 6500); }
+  });
+})();
