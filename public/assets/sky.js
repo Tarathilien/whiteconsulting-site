@@ -84,11 +84,17 @@
     try { localStorage.setItem(KEY, JSON.stringify({ p: p, until: until })); } catch (e) {}
   }
 
+  /* ?sky=dawn|day|dusk|night previews a phase. It stays in force on every page for the rest of the tab's visit;
+     ?sky=auto goes back to following the sun. */
+  var CHECK = "wc-sky-check";
   var forced = null;
   try {
-    var m = /[?&]sky=(dawn|day|dusk|night)\b/.exec(location.search);
-    if (m) forced = m[1];
+    var m = /[?&]sky=(dawn|day|dusk|night|auto)\b/.exec(location.search);
+    if (m && m[1] === "auto") sessionStorage.removeItem(CHECK);
+    else if (m) sessionStorage.setItem(CHECK, m[1]);
   } catch (e) {}
+  try { var ck = sessionStorage.getItem(CHECK); if (PHASES[ck]) forced = ck; } catch (e) {}
+  if (!forced) try { var m2 = /[?&]sky=(dawn|day|dusk|night)\b/.exec(location.search); if (m2) forced = m2[1]; } catch (e) {}
 
   var mq = window.matchMedia ? matchMedia("(prefers-color-scheme: light)") : null;
   function devicePhase() { return mq && mq.matches ? "day" : "night"; }
@@ -131,7 +137,7 @@
     toggle: function () {
       var now = Date.now();
       var target = PHASES[state.phase] === "light" ? "night" : "day";
-      if (forced) { forced = target; apply({ phase: target, why: "forced" }, true); return target; }
+      if (forced) { forced = target; try { sessionStorage.setItem(CHECK, target); } catch (e) {} apply({ phase: target, why: "forced" }, true); return target; }
       var sun = phaseAt(now) || devicePhase();
       if (PHASES[sun] === PHASES[target]) { try { localStorage.removeItem(KEY); } catch (e) {} apply({ phase: sun, why: geo ? "sun" : "device" }, true); return sun; }
       saveChoice(target, nextTurn(now));
