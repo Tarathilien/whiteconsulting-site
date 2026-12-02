@@ -153,8 +153,6 @@
   var IMG_W = 1672, IMG_H = 941;
   /* Where things sit in the 1672 by 941 paintings */
   var BODY = { day: [1391, 120, 46], night: [1386, 121, 48], dawn: [1385, 303, 15], dusk: [1376, 306, 15] };
-  var LABEL = { light: "Tap the sun for night", dark: "Tap the moon for day" };
-  var LABEL_DUSK = "Tap the sun for day";
 
   function ready(fn) { if (document.readyState !== "loading") fn(); else document.addEventListener("DOMContentLoaded", fn); }
   ready(function () {
@@ -163,8 +161,7 @@
     var hero = art.parentNode;
     var map = hero.querySelector(".sky-map");
     var tap = hero.querySelector(".sky-tap");
-    var tip = hero.querySelector(".sky-tip");
-    if (!map || !tap || !tip) return;
+    if (!map || !tap) return;
     var imgs = {};
     Array.prototype.forEach.call(art.querySelectorAll("img[data-p]"), function (im) { imgs[im.getAttribute("data-p")] = im; });
     var small = window.matchMedia && matchMedia("(max-width: 899px)").matches;
@@ -192,6 +189,15 @@
       var s = Math.max(w / IMG_W, h / IMG_H);
       var bw = IMG_W * s, bh = IMG_H * s;
       var ox = (w - bw) * posX, oy = (h - bh) * posY;
+      /* On wide screens the painting is cropped top and bottom. Keep the cabin clear of the bottom fade
+         (windows end at 74.5% of the painting's height), then keep as much sky as that allows. */
+      if (bh > h) {
+        var cabinMax = 0.86 * h - 0.745 * bh;   // oy may not be higher than this, or the cabin drops into the fade
+        var skyMin = 12 - 0.067 * bh;           // oy below this starts to crop the moon
+        oy = Math.min(Math.max(oy, skyMin), cabinMax);
+        oy = Math.min(0, Math.max(h - bh, oy));
+        posY = oy / (h - bh);
+      }
       map.style.width = bw + "px"; map.style.height = bh + "px";
       map.style.left = ox + "px"; map.style.top = oy + "px";
       map.style.setProperty("--s", s);
@@ -200,9 +206,9 @@
     }
     function placeTap(s, ox, oy, w, h) {
       var p = WCSky.phase(), b = BODY[p];
-      var cx = ox + b[0] * s, cy = oy + b[1] * s, size = Math.max(56, b[2] * 2.3 * s);
-      var margin = 8;
-      var inView = cx - size / 2 > margin && cx + size / 2 < w - margin && cy - size / 2 > margin && cy + size / 2 < h - margin;
+      var cx = ox + b[0] * s, cy = oy + b[1] * s, r = b[2] * s, size = Math.max(56, r * 2.3);
+      /* in view when the painted disc is on screen; a sliver cropped at the very top is fine */
+      var inView = cx - r > 4 && cx + r < w - 4 && cy - r * 0.5 > 0 && cy + r < h - 4;
       tap.classList.toggle("drawn", !inView);
       tap.classList.remove("inline");
       if (inView) { tap.style.width = tap.style.height = size + "px"; tap.style.left = (cx - size / 2) + "px"; tap.style.top = (cy - size / 2) + "px"; return; }
@@ -231,8 +237,6 @@
       return rects.length ? rects[0] : null;
     }
     function words(p) {
-      var t = p === "dusk" ? LABEL_DUSK : LABEL[WCSky.theme()];
-      tip.textContent = t;
       tap.setAttribute("aria-label", WCSky.theme() === "light" ? "Switch the site to its night look" : "Switch the site to its daytime look");
     }
 

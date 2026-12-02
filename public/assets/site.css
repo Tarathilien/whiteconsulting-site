@@ -356,6 +356,8 @@ html{overflow-anchor:none}
 /* [1] Assessment cards never scroll inside themselves */
 #journey-section{scroll-margin-top:68px}
 .j-stage{min-height:clamp(520px,calc(100vh - 68px),780px)}
+/* very wide screens: a taller hero so the whole cabin painting fits (T087) */
+@media(min-width:1700px){.j-stage{min-height:clamp(520px,calc(100vh - 68px),max(780px,44vw))}}
 .j-card,.j-card.tall{max-height:calc(100% - 36px)}
 .j-plain .j-card,.j-plain .j-card.tall{max-height:none}
 @media(min-width:621px){
