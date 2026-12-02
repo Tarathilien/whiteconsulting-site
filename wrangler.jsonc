@@ -1,9 +1,15 @@
 {
   "name": "whiteconsulting-site",
   "compatibility_date": "2026-11-25",
+  "main": "src/worker.js",
   "assets": {
     "directory": "./public",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/sample", "/sample/*"]
   },
+  "kv_namespaces": [
+    { "binding": "COUNTS", "id": "61be088e79ea4e579adcf9e14d65869f" }
+  ],
   "previews": {}
 }
