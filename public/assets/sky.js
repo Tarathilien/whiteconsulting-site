@@ -35,31 +35,37 @@
     var rise = noon - (set - noon);
     return { rise: fromJulian(rise), set: fromJulian(set) };
   }
-  function middayOf(ms, offsetDays) {
-    var t = new Date(ms); t.setHours(12, 0, 0, 0); t.setDate(t.getDate() + (offsetDays || 0)); return t.getTime();
-  }
+
 
   var geo = window.WC_GEO;
   if (!geo || typeof geo.lat !== "number" || typeof geo.lon !== "number" || !isFinite(geo.lat) || !isFinite(geo.lon)) geo = null;
 
+  /* Sunrises and sunsets around now, worked out from the visitor's location, not the device's calendar day,
+     so a device clock set to another time zone (a VPN, travel) still gets the right look. */
+  function events(now) {
+    var list = [], polar = null;
+    for (var k = -1; k <= 2; k++) {
+      var t = sunTimes(now + k * DAY, geo.lat, geo.lon);
+      if (t.polar) { if (k === 0) polar = t.polar; continue; }
+      list.push({ t: t.rise, up: true }, { t: t.set, up: false });
+    }
+    list.sort(function (a, b) { return a.t - b.t; });
+    var out = [];
+    for (var i = 0; i < list.length; i++) if (!out.length || Math.abs(list[i].t - out[out.length - 1].t) > 3600000) out.push(list[i]);
+    return { list: out, polar: polar };
+  }
   function phaseAt(now) {
     if (!geo) return null;
-    var t = sunTimes(middayOf(now), geo.lat, geo.lon);
-    if (t.polar) return t.polar;
-    if (now >= t.rise - EDGE && now < t.rise + EDGE) return "dawn";
-    if (now >= t.rise + EDGE && now < t.set - EDGE) return "day";
-    if (now >= t.set - EDGE && now < t.set + EDGE) return "dusk";
-    return "night";
+    var e = events(now), last = null, i;
+    for (i = 0; i < e.list.length; i++) if (Math.abs(now - e.list[i].t) < EDGE) return e.list[i].up ? "dawn" : "dusk";
+    for (i = 0; i < e.list.length; i++) if (e.list[i].t <= now) last = e.list[i];
+    if (!last || now - last.t > DAY) return e.polar || (last && last.up ? "day" : "night");
+    return last.up ? "day" : "night";
   }
   /* The next sunrise or sunset after now. Without a location, the next 7 AM or 7 PM on the device clock. */
   function nextTurn(now) {
     var list = [];
-    if (geo) {
-      for (var k = -1; k <= 2; k++) {
-        var t = sunTimes(middayOf(now, k), geo.lat, geo.lon);
-        if (!t.polar) list.push(t.rise, t.set);
-      }
-    }
+    if (geo) { var e = events(now); for (var q = 0; q < e.list.length; q++) list.push(e.list[q].t); }
     if (!list.length) {
       for (var j = 0; j <= 1; j++) {
         var a = new Date(now); a.setDate(a.getDate() + j); a.setHours(7, 0, 0, 0); list.push(a.getTime());
@@ -67,7 +73,7 @@
       }
     }
     list.sort(function (x, y) { return x - y; });
-    for (var i = 0; i < list.length; i++) if (list[i] > now + 1000) return list[i];
+    for (var i = 0; i < list.length; i++) if (list[i] > now + EDGE) return list[i];
     return now + 12 * 3600000;
   }
 
@@ -127,6 +133,7 @@
 
   /* Recheck every minute: the sun keeps moving while the page is open, and a choice expires at the next turn. */
   setInterval(function () { var s = decide(Date.now()); if (s.phase !== state.phase) apply(s, true); else state = s; }, 60000);
+  window.addEventListener("storage", function (ev) { if (ev.key === KEY) { var s = decide(Date.now()); if (s.phase !== state.phase) apply(s, true); } });
   if (mq && mq.addEventListener) mq.addEventListener("change", function () { var s = decide(Date.now()); if (s.why === "device") apply(s, true); });
 
   window.WCSky = {
@@ -207,8 +214,16 @@
     function placeTap(s, ox, oy, w, h) {
       var p = WCSky.phase(), b = BODY[p];
       var cx = ox + b[0] * s, cy = oy + b[1] * s, r = b[2] * s, size = Math.max(56, r * 2.3);
-      /* in view when the painted disc is on screen; a sliver cropped at the very top is fine */
-      var inView = cx - r > 4 && cx + r < w - 4 && cy - r * 0.5 > 0 && cy + r < h - 4;
+      /* Phones: the painted disc must be fully on screen, or the drawn one takes over beside the headline.
+         Larger screens: the painted disc is the switch whenever at least a tenth of it shows (the hero clips the rest),
+         so a partly cropped moon never has a second, drawn moon beside it. */
+      var inView;
+      if (w <= 620) inView = cx - r > 4 && cx + r < w - 4 && cy - r * 0.5 > 0 && cy + r < h - 4;
+      else {
+        var vx = Math.max(0, Math.min(cx + r, w) - Math.max(cx - r, 0)) / (2 * r);
+        var vy = Math.max(0, Math.min(cy + r, h) - Math.max(cy - r, 0)) / (2 * r);
+        inView = vx * vy > 0.1;
+      }
       tap.classList.toggle("drawn", !inView);
       tap.classList.remove("inline");
       if (inView) { tap.style.width = tap.style.height = size + "px"; tap.style.left = (cx - size / 2) + "px"; tap.style.top = (cy - size / 2) + "px"; return; }
@@ -225,6 +240,7 @@
           return;
         }
       }
+      if (w <= 620) { tap.style.width = tap.style.height = "44px"; tap.style.left = (w - 56) + "px"; tap.style.top = "12px"; return; }
       tap.style.width = tap.style.height = "56px"; tap.style.left = (w - 70) + "px"; tap.style.top = "14px";
     }
     /* The box of the first line of the headline ("Put AI to work.") */
@@ -236,15 +252,18 @@
       var rects = r.getClientRects();
       return rects.length ? rects[0] : null;
     }
-    function words(p) {
+    function words() {
       tap.setAttribute("aria-label", WCSky.theme() === "light" ? "Switch the site to its night look" : "Switch the site to its daytime look");
     }
 
-    /* First paint: show the current painting straight away */
+    /* First paint: show the current painting straight away, with a short fade only once it has arrived */
     var first = WCSky.phase();
-    load(first); show(first); words(first);
+    art.classList.add("first");
+    load(first, function () { setTimeout(function () { art.classList.remove("first"); }, 400); });
+    show(first); words();
     hero.classList.add("has-sky");
     layout();
+    hero.classList.add("sky-ready");
     if (window.ResizeObserver) new ResizeObserver(layout).observe(hero); else window.addEventListener("resize", layout);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
 
@@ -255,8 +274,7 @@
 
     WCSky.onChange(function (p) {
       load(p, function () { show(p); });
-      words(p); layout();
-      hero.classList.remove("lit"); void hero.offsetWidth; hero.classList.add("lit");
+      words(); layout();
       setTimeout(function () { load(WCSky.theme() === "light" ? "night" : "day"); }, 2500);
     });
 
