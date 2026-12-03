@@ -693,3 +693,16 @@ html[data-theme=dark] .sky-tap.drawn,html:not([data-theme]) .sky-tap.drawn{backg
   .sky-anim body,.sky-anim .nav,.sky-anim section,.sky-anim footer,.sky-anim .card,.sky-anim .btn,.sky-anim .page-hero,.sky-anim .menu,.sky-anim .bridge{transition:none}
 }
 @media print{.sky-tap{display:none}}
+
+/* AI page case study: text beside a newspaper illustration that links to the source */
+.case{display:grid;grid-template-columns:minmax(0,1fr) 320px;column-gap:60px;align-items:start}
+.case-text,.case .inline-cta{grid-column:1;max-width:720px}
+.case-side{grid-column:2;grid-row:1 / span 2;margin:0;padding-top:46px;position:sticky;top:90px}
+.case-paper{display:block;transform:rotate(2deg);transition:transform .3s ease,filter .3s ease;filter:drop-shadow(0 16px 26px rgba(0,0,0,.45))}
+.case-paper img{display:block;width:100%;height:auto}
+.case-paper:hover,.case-paper:focus-visible{transform:rotate(0deg) translateY(-4px);filter:drop-shadow(0 22px 34px rgba(0,0,0,.5))}
+.case-side figcaption{margin-top:14px;font-size:13px;line-height:1.45;color:var(--muted);text-align:center}
+html[data-theme=light] .case-paper{filter:drop-shadow(0 12px 22px rgba(60,40,10,.25))}
+html[data-theme=light] .case-paper:hover,html[data-theme=light] .case-paper:focus-visible{filter:drop-shadow(0 18px 30px rgba(60,40,10,.3))}
+@media (max-width:900px){.case{grid-template-columns:1fr}.case-side{grid-column:1;grid-row:auto;position:static;padding-top:24px;max-width:320px;margin:0 auto}}
+@media (prefers-reduced-motion:reduce){.case-paper,.case-paper:hover,.case-paper:focus-visible{transition:none;transform:rotate(2deg)}}
