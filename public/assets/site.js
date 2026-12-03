@@ -1,7 +1,7 @@
 /* Jared White Consulting - site behavior. Plain JavaScript, no build step, no libraries.
    Edit the CONFIG block for links and backend addresses. */
 var CONFIG = {
-  BOOK_URL: "https://calendar.app.google/3gdVnfZjGvbq7phD7"
+  BOOK_URL: "https://calendar.app.google/QzWCcHwZWCmaJaad9"
 };
 /* The assessment lives in /assets/journey.js. The old tech check and AI readiness quiz were removed in layer 5 of T071. */
 

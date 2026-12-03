@@ -10,7 +10,7 @@ var CFG = {
   API: "https://script.google.com/macros/s/AKfycbysewzPc2GTYLi1JgDoLLy1Kbe8GQnOkqfk6UhthyJCl1oE_na1gI__1uU0KXSbqRK0Tg/exec",
   SITEKEY: "0x4AAAAAAGYZRKn5LQROWo-6",
   TURNSTILE_JS: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
-  BOOK: "https://calendar.app.google/3gdVnfZjGvbq7phD7",
+  BOOK: "https://calendar.app.google/QzWCcHwZWCmaJaad9",
   PHONE: "870-215-2008",
   EMAIL: "jared@whiteconsulting.org",
   SUBMIT_TIMEOUT_MS: 90000,
