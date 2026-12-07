@@ -484,6 +484,48 @@ ${data.nextCheckIn ? `<p class="meta">Next check-in ${esc(whenText(data.nextChec
 ${note ? `<p class="note">${esc(note)}</p>` : ""}${list}${done}`));
 }
 
+// Layer 3: the pages behind the weekly email's links. Each asks first; only the button press changes anything.
+const LINK_PAGES = {
+  skip: { title: "Skip next Tuesday?", text: () => "I'll skip my next Tuesday email to you. The one after that comes as usual.", button: "Skip next Tuesday",
+    done: () => ["Skipped", "You won't get my email next Tuesday. The one after that comes as usual."] },
+  busy: { title: "Still working, just busy?", text: () => "Thanks for letting me know. Press the button and the normal weekly email comes back.", button: "Still working, just busy",
+    done: () => ["Thanks", "The normal weekly email comes back next Tuesday."] },
+  hold: { title: "Hold my emails until our next check-in?", text: (d) => `I won't send the weekly email until after our check-in on ${mmdd(d.nextCheckIn)}. We'll pick it up from there.`, button: "Hold my emails",
+    done: (r) => ["Held", `No weekly emails until after our check-in on ${mmdd(r.until)}.`] },
+  next: { title: "Show me the next window?", text: () => "You finished this part of the plan early. Press the button and the next part opens on your list and in my next email.", button: "Show me the next window",
+    done: () => ["The next part is open", "The next part of your plan is on your list now."] },
+};
+
+function linkPage(t, data, a) {
+  const p = LINK_PAGES[a];
+  if (a === "hold" && !data.nextCheckIn) return planMessage("No check-in on the calendar", "There is no check-in on the calendar yet, so there is nothing to hold until. Reply to my last email instead.");
+  return htmlResponse(planShell(p.title, `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>${esc(p.title)}</h1>
+<p style="margin-top:12px">${esc(p.text(data))}</p>
+<form method="post" action="/plan"><input type="hidden" name="do" value="${a}"><input type="hidden" name="t" value="${esc(t)}">
+<button class="save" type="submit">${esc(p.button)}</button></form>
+<a class="link" href="${planHref(t)}">Back to your list</a>`));
+}
+
+function pacePage(t, data, pick) {
+  const btn = (v, label) => `<form method="post" action="/plan"><input type="hidden" name="do" value="pace"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="v" value="${v}"><button class="btn${v === pick ? " gold" : ""}" type="submit">${label}</button></form>`;
+  return htmlResponse(planShell("Is the pace right?", `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>Is the pace right?</h1>
+<p style="margin-top:12px">We are halfway through your 90 days. Press the answer that fits.</p>
+<div class="row2">${btn("yes", "Yes")}${btn("toomuch", "It&#39;s too much")}</div>
+<a class="link" href="${planHref(t)}">Back to your list</a>`));
+}
+
+function talkPage(t, data, g) {
+  return htmlResponse(planShell("Let's talk about this one", `<div class="org">${esc(g.title)}</div><h1>Let's talk about this one?</h1>
+<p style="margin-top:12px">I'll put this at the top of our next check-in${data.nextCheckIn ? ` on ${esc(mmdd(data.nextCheckIn))}` : ""}.</p>
+<form method="post" action="/plan"><input type="hidden" name="do" value="talk"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
+<button class="save" type="submit">Let's talk about this one</button></form>
+<a class="link" href="${gapHref(t, g)}">Back</a>`));
+}
+
+function doneMessage(t, title, text) {
+  return htmlResponse(planShell(title, `<div class="done">${CHECK_SVG}<h1>${esc(title)}</h1></div><p style="margin-top:16px">${esc(text)}</p><a class="link" href="${planHref(t)}">Back to your list</a>`));
+}
+
 async function plan(request, env, url) {
   const secret = env.T114_SECRET;
   if (!secret) return planError("server");
@@ -504,12 +546,15 @@ async function plan(request, env, url) {
     const data = await read(t);
     if (!data.ok) return planError(data.error);
     if (a === "stop" && g === null) return stopPage(t, data);
+    if (g === null && LINK_PAGES[a]) return data.state === "active" ? linkPage(t, data, a) : planList(t, data);
+    if (g === null && a === "pace") return data.state === "active" ? pacePage(t, data, url.searchParams.get("v")) : planList(t, data);
     if (g === null) return planList(t, data);
     const gap = validFix(g) ? (data.gaps || []).find((x) => x.fix === g) : null;
     if (!gap) return planError("forbidden");
     if (!gap.canEdit) return planList(t, data);
     if (a === "give" && data.role === "main" && (data.contacts || []).length) return givePage(t, data, gap);
     if (a === "notmine" && data.role === "owner" && gap.mine) return notMinePage(t, data, gap);
+    if (a === "talk") return talkPage(t, data, gap);
     const s = url.searchParams.get("s");
     if (s === "stuck") return stuckPage(t, data, gap);
     return gapPage(t, data, gap, S_KEYS[s] || (STATUSES.includes(s) ? s : null));
@@ -543,8 +588,28 @@ async function plan(request, env, url) {
         : planMessage("Stopped", "You won't get any more weekly emails from me about this plan. Our check-ins and email questions continue. To start the emails again, reply to any of my emails.");
     }
 
+    if (LINK_PAGES[act]) {
+      const res = await callScript(T114_EXEC, { secret, action: act, token: t, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      const [title, text] = LINK_PAGES[act].done(res);
+      return doneMessage(t, title, text);
+    }
+    if (act === "pace") {
+      const v = form.get("v");
+      if (v !== "yes" && v !== "toomuch") return planError("invalid");
+      const res = await callScript(T114_EXEC, { secret, action: "pace", token: t, answer: v, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      return doneMessage(t, "Thanks", v === "yes" ? "We'll keep the same pace." : "At our next check-in we'll trim the list to what matters most.");
+    }
+
     const g = form.get("g");
     if (!validFix(g)) return planError("forbidden");
+
+    if (act === "talk") {
+      const res = await callScript(T114_EXEC, { secret, action: "talk", token: t, gap: g, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      return doneMessage(t, "Added", `I'll start our check-in with: ${res.title}.`);
+    }
 
     if (act === "give") {
       const to = form.get("to");
