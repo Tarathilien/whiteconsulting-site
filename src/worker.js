@@ -304,8 +304,13 @@ function planError(error) {
 function statusLine(g) {
   if (g.jared) return "I'm doing this one.";
   if (g.confirmed) return "Done";
-  if (g.reportedDone) return "You marked this done. I'll confirm it at our next check-in.";
+  if (g.reportedDone) return `${doneNote(g)} I'll confirm it at our next check-in.`;
   return g.status;
+}
+
+// Who marked an item done, as the reader sees it (approved 12-07-2026).
+function doneNote(g) {
+  return g.reportedByMe ? "You marked this done." : g.reportedBy ? `${g.reportedBy} marked this done.` : "Marked done.";
 }
 
 function stuckLine(g) {
@@ -321,12 +326,12 @@ function nudgeLink(g) {
 }
 
 function checkInSentence(iso) {
-  return iso ? `before our next check-in on ${mmdd(iso)}` : "before our next check-in";
+  return iso ? `before our next check-in on ${whenText(iso)}` : "before our next check-in";
 }
 
 function gapCard(t, g, data) {
   const parts = [];
-  if (data.role === "main" && g.owner && !g.jared) parts.push(g.owner === data.name ? "You" : g.owner);
+  if (data.role === "main" && g.owner && !g.jared) parts.push(g.mine ? "You" : g.owner);
   const size = sizeText(g);
   if (size) parts.push(size);
   parts.push(g.stuck ? stuckLine(g) : statusLine(g));
@@ -350,7 +355,7 @@ ${data.nextCheckIn ? `<p class="meta" style="margin-top:10px">Our next check-in 
 function planList(t, data) {
   if (data.state === "ended" || data.state === "notyet") {
     const notyet = data.state === "notyet";
-    return htmlResponse(planShell("Your plan", `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>${notyet ? "Not open yet" : "This plan has ended"}</h1><p style="margin-top:12px">${notyet ? "This plan is not open for updates yet." : "This plan has ended."}</p>`));
+    return htmlResponse(planShell("Your plan", `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>${notyet ? "Not open yet" : "This plan has ended"}</h1><p style="margin-top:12px">${notyet ? "This plan is not open for updates yet." : "This plan has ended, and this list is no longer available."}</p>`));
   }
   if (data.state === "readonly") return readOnlyPage(data);
   const open = data.gaps.filter((g) => !g.confirmed);
@@ -375,7 +380,7 @@ ${notes.map((n) => `<p class="meta">${esc(n)}</p>`).join("")}
 function readOnlyPage(data) {
   const c = data.counts || { total: 0, done: 0 };
   const open = data.gaps.filter((g) => !g.confirmed).sort((a, b) => a.windowNo - b.windowNo || (parseInt(a.planGap, 10) || 999) - (parseInt(b.planGap, 10) || 999));
-  const tallyText = data.lastCheckIn ? `done at our final check-in on ${mmdd(data.lastCheckIn)}` : "done";
+  const tallyText = data.lastCheckIn ? `done at our final check-in on ${whenText(data.lastCheckIn)}` : "done";
   const list = open.length
     ? `<p>Still open, in the order I would take them. Each one is in your final report with what needs doing and why.</p>${open.map((g, i) => `<div class="card"><b>${i + 1}. ${esc(g.title)}</b>${g.planGap ? `<div class="meta">Gap ${esc(g.planGap)} in your final report</div>` : ""}</div>`).join("")}`
     : `<p>Everything on your list is done.</p>`;
@@ -388,7 +393,7 @@ function gapHead(data, g) {
   const parts = [];
   const size = sizeText(g);
   if (size) parts.push(size);
-  if (data.role === "main" && g.owner && !g.jared) parts.push(g.owner === data.name ? "You" : g.owner);
+  if (data.role === "main" && g.owner && !g.jared) parts.push(g.mine ? "You" : g.owner);
   return `<div class="org">${esc(data.org)}</div><h1>${esc(g.title)}</h1>${parts.length ? `<div class="meta">${parts.map(esc).join(" · ")}</div>` : ""}`;
 }
 
@@ -410,7 +415,7 @@ function gapPage(t, data, g, pick) {
   links.push(`<a class="link" href="${planHref(t)}">Back to your list</a>`);
   return htmlResponse(planShell(g.title, `${gapHead(data, g)}<div style="font-size:14px;margin-top:4px">Now: <strong>${esc(statusLine(g))}</strong></div>${stuck}
 <form method="post" action="/plan"><input type="hidden" name="do" value="save"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
-<fieldset><legend>Where is it? Pick one, then press Save.</legend>${choices}</fieldset>
+<fieldset><legend>Where does it stand? Pick one, then press Save.</legend>${choices}</fieldset>
 <button class="save" type="submit">Save</button><p class="hint">Nothing changes until you press Save.</p></form>${pointer}
 <div style="margin-top:10px">${links.join("")}</div>`));
 }
@@ -460,7 +465,7 @@ function savedPage(t, res, answer) {
   let msg;
   if (answer === "No change") msg = "Thanks. No change this week.";
   else if (answer === "Stuck") msg = `Thanks. I'll see this ${checkInSentence(res.nextCheckIn)}.`;
-  else if (g.reportedDone) msg = `You marked this done. I'll confirm it at our next check-in${res.nextCheckIn ? ` on ${mmdd(res.nextCheckIn)}` : ""}.`;
+  else if (g.reportedDone) msg = `You marked this done. I'll confirm it at our next check-in${res.nextCheckIn ? ` on ${whenText(res.nextCheckIn)}` : ""}.`;
   else msg = `Now: ${g.status}.`;
   const waiting = answer === "Stuck" && g.stuckReason === "waiting" ? `<div class="meta">${nb(esc(stuckLine(g)))}</div>${nudgeLink(g)}` : "";
   const next = res.next
@@ -500,13 +505,14 @@ function countPage(c, data, r, pick) {
 
 // Layer 3: the pages behind the weekly email's links. Each asks first; only the button press changes anything.
 const LINK_PAGES = {
-  skip: { title: "Skip next Tuesday?", text: () => "I'll skip my next Tuesday email to you. The one after that comes as usual.", button: "Skip next Tuesday",
-    done: () => ["Skipped", "You won't get my email next Tuesday. The one after that comes as usual."] },
+  // Skip this week means no time this week (Jared, 12-07-2026): nothing changes and the next email comes as usual.
+  skip: { title: "No time this week?", text: (d) => (d.nextEmail ? `That's fine. Nothing on your list changes, and my next email comes on ${whenText(d.nextEmail)} as usual.` : "That's fine. Nothing on your list changes."), button: "Skip this week",
+    done: (r) => ["Skipped", r.nextEmail ? `My next email comes on ${whenText(r.nextEmail)}.` : "Nothing on your list changed."] },
   busy: { title: "Still working, just busy?", text: () => "Thanks for letting me know. Press the button and the normal weekly email comes back.", button: "Still working, just busy",
     done: () => ["Thanks", "The normal weekly email comes back next Tuesday."] },
-  hold: { title: "Hold my emails until our next check-in?", text: (d) => `I won't send the weekly email until after our check-in on ${mmdd(d.nextCheckIn)}. We'll pick it up from there.`, button: "Hold my emails",
-    done: (r) => ["Held", `No weekly emails until after our check-in on ${mmdd(r.until)}.`] },
-  next: { title: "Show me the next window?", text: () => "You finished this part of the plan early. Press the button and the next part opens on your list and in my next email.", button: "Show me the next window",
+  hold: { title: "Hold my emails until our next check-in?", text: (d) => `I won't send the weekly email until after our check-in on ${whenText(d.nextCheckIn)}. We'll pick it up from there.`, button: "Hold my emails",
+    done: (r) => ["Held", `No weekly emails until after our check-in on ${whenText(r.until)}.`] },
+  next: { title: "Show me the next part of the plan?", text: () => "You finished this part of the plan early. Press the button and the next part opens on your list and in my next email.", button: "Show me the next part of the plan",
     done: () => ["The next part is open", "The next part of your plan is on your list now."] },
 };
 
@@ -530,7 +536,7 @@ function pacePage(t, data, pick) {
 
 function talkPage(t, data, g) {
   return htmlResponse(planShell("Let's talk about this one", `<div class="org">${esc(g.title)}</div><h1>Let's talk about this one?</h1>
-<p style="margin-top:12px">I'll put this at the top of our next check-in${data.nextCheckIn ? ` on ${esc(mmdd(data.nextCheckIn))}` : ""}.</p>
+<p style="margin-top:12px">I'll put this at the top of our next check-in${data.nextCheckIn ? ` on ${esc(whenText(data.nextCheckIn))}` : ""}.</p>
 <form method="post" action="/plan"><input type="hidden" name="do" value="talk"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
 <button class="save" type="submit">Let's talk about this one</button></form>
 <a class="link" href="${gapHref(t, g)}">Back</a>`));
@@ -718,7 +724,7 @@ async function emailPage(request, url) {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, POST", "Cache-Control": "no-store" } });
   }
   const ok = LINK_KINDS.has(a) && typeof cid === "string" && /^C-[A-Za-z0-9]{4,20}$/.test(cid) && typeof t === "string" && /^[A-Za-z0-9_-]{10,100}$/.test(t);
-  if (!ok) return emailMessage("Link not valid", "This link is not valid. Please reply to the email you received and Jared will help.", 404);
+  if (!ok) return emailMessage("Link not valid", "This link is not valid. Please reply to the email you received and I will help.", 404);
   const res = await callScript(ASSESS_EXEC, { action: "page", kind: a, cid, t, confirm });
   if (!res.ok || typeof res.body !== "string") return emailMessage("Something went wrong", "Something went wrong. Please try again in a few minutes, or reply to the email you received.", 502);
   // res.body is HTML built and escaped by the assessment script.
