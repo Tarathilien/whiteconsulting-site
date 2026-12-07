@@ -22,6 +22,9 @@
 // env.STRIPE_WEBHOOK_SECRET (a Worker secret; a comma-separated list is accepted while a secret is rolled),
 // turns a paid session into a processor-neutral event and posts it to the T114 web app (Payments.gs), which
 // writes it into the Invoice Log. A failure answers 500, so Stripe tries again for up to 3 days.
+// env.STRIPE_WEBHOOK_SECRET_TEST (optional) holds a Stripe sandbox's signing secret for end-to-end tests;
+// an event signed with it must be a test-mode event, and Payments.gs lets test events touch JWC-TEST rows only.
+// Invoice numbers are trimmed and uppercased, so "jwc-2026-002 " still finds JWC-2026-002.
 //
 // /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
 // from the connection, rounded to about 7 miles) so the site can work out local
@@ -776,7 +779,7 @@ async function pay(request, env, url) {
     return new Response(page.body, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", ...COMMON_HEADERS } });
   }
   const dest = new URL(target);
-  const inv = url.searchParams.get("i");
+  const inv = normInvoice(url.searchParams.get("i"));
   if (validInvoice(inv)) dest.searchParams.set("client_reference_id", inv);
   const em = url.searchParams.get("e");
   if (validPayEmail(em)) dest.searchParams.set("prefilled_email", em);
@@ -819,6 +822,10 @@ async function verifyStripe(body, header, secrets, nowSec) {
 }
 
 // A paid Checkout session as a processor-neutral event, or null for anything else.
+function normInvoice(v) {
+  return String(v == null ? "" : v).trim().toUpperCase();
+}
+
 function paidEvent(event) {
   if (!event || event.type !== "checkout.session.completed") return null;
   const s = event.data && event.data.object;
@@ -827,7 +834,7 @@ function paidEvent(event) {
   const md = s.metadata || {};
   return {
     kind: "paid",
-    ref: validInvoice(s.client_reference_id) ? s.client_reference_id : "",
+    ref: validInvoice(normInvoice(s.client_reference_id)) ? normInvoice(s.client_reference_id) : "",
     amount: Math.round(Number(s.amount_total) || 0) / 100,
     currency: String(s.currency || ""),
     paidAt: new Date((Number(event.created) || Date.now() / 1000) * 1000).toISOString(),
@@ -842,17 +849,24 @@ function paidEvent(event) {
 async function stripeWebhook(request, env) {
   const plain = (text, status) => new Response(text, { status, headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" } });
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
-  const secrets = String(env.STRIPE_WEBHOOK_SECRET || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const secrets = list(env.STRIPE_WEBHOOK_SECRET);
+  const testSecrets = list(env.STRIPE_WEBHOOK_SECRET_TEST);
   if (!secrets.length || !env.T114_SECRET) return plain("Not configured", 503);
   const len = parseInt(request.headers.get("Content-Length") || "0", 10);
   if (len > MAX_WEBHOOK_BYTES) return plain("Too large", 413);
   const body = await request.text();
   if (body.length > MAX_WEBHOOK_BYTES) return plain("Too large", 413);
-  if (!(await verifyStripe(body, request.headers.get("Stripe-Signature"), secrets, Math.floor(Date.now() / 1000)))) {
-    return plain("Bad signature", 400);
+  const sigHeader = request.headers.get("Stripe-Signature");
+  const nowSec = Math.floor(Date.now() / 1000);
+  let sandbox = false;
+  if (!(await verifyStripe(body, sigHeader, secrets, nowSec))) {
+    if (!testSecrets.length || !(await verifyStripe(body, sigHeader, testSecrets, nowSec))) return plain("Bad signature", 400);
+    sandbox = true;
   }
   let event;
   try { event = JSON.parse(body); } catch { return plain("Bad body", 400); }
+  if (sandbox && (!event || event.livemode !== false)) return plain("Bad signature", 400);
   const paid = paidEvent(event);
   if (!paid) return plain("Ignored", 200);
   if (!paid.processorRef) return plain("Bad body", 400);
