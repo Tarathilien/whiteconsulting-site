@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan and /email (see run_worker_first in wrangler.jsonc).
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/* and /stripe/webhook (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
 // page, stuck reasons, hand it off, not mine, stop the emails, the read-only
@@ -13,6 +13,15 @@
 // /email: the assessment's unsubscribe, reply and scope pages (D107), read
 // from the assessment web app the same way. The button on each page posts
 // back here; a GET never completes an action.
+//
+// /pay/<code>?i=<invoice number>: the card link on an invoice (D088, T154). Sends the client on to the
+// matching Stripe payment link with the invoice number as client_reference_id, so a paid invoice can be
+// found again. The Stripe links live here only, so a change of processor changes this list, not invoices.
+//
+// /stripe/webhook: Stripe's events (checkout.session.completed). The Worker checks Stripe's signature with
+// env.STRIPE_WEBHOOK_SECRET (a Worker secret; a comma-separated list is accepted while a secret is rolled),
+// turns a paid session into a processor-neutral event and posts it to the T114 web app (Payments.gs), which
+// writes it into the Invoice Log. A failure answers 500, so Stripe tries again for up to 3 days.
 //
 // /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
 // from the connection, rounded to about 7 miles) so the site can work out local
@@ -50,6 +59,12 @@ export default {
     }
     if (url.pathname === "/email") {
       return emailPage(request, url);
+    }
+    if (url.pathname === "/pay" || url.pathname.startsWith("/pay/")) {
+      return pay(request, env, url);
+    }
+    if (url.pathname === "/stripe/webhook") {
+      return stripeWebhook(request, env);
     }
     return env.ASSETS.fetch(request);
   },
@@ -733,4 +748,127 @@ async function emailPage(request, url) {
     ? `<form method="post" action="/email" style="margin:0 0 8px 0;"><input type="hidden" name="a" value="${esc(a)}"><input type="hidden" name="cid" value="${esc(cid)}"><input type="hidden" name="t" value="${esc(t)}"><button type="submit" style="background:#D4A95A;color:#14213D;font-weight:bold;font-size:16px;border:0;border-radius:6px;min-height:44px;padding:12px 26px;cursor:pointer;">${esc(res.confirmLabel)}</button></form>`
     : "";
   return htmlResponse(emailShell(res.title || "Jared White Consulting", res.body + button));
+}
+
+/* ------------------------- /pay and /stripe/webhook (D088, T154) ------------------------- */
+
+// One Stripe payment link per Health Check invoice shape. Upgrades are paid by check or ACH only.
+const PAY_LINKS = {
+  "hc": "https://buy.stripe.com/8x24gBb3jgZWgyegCc1VK00",        // Business Health Check
+  "hc-ai": "https://buy.stripe.com/9B65kF7R7dNKgyeadO1VK01",     // plus AI assessment add-on
+  "hc-np": "https://buy.stripe.com/28EeVfefvdNKa9Q3Pq1VK02",     // nonprofit price
+  "hc-ai-np": "https://buy.stripe.com/3cI5kF6N34daa9Q71C1VK03",  // nonprofit price, plus add-on
+};
+const validInvoice = (s) => typeof s === "string" && /^JWC-(\d{4}|TEST)-\d{3}$/.test(s);
+const validPayEmail = (s) => typeof s === "string" && s.length <= 254 && /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[A-Za-z]{2,}$/.test(s);
+const STRIPE_TOLERANCE_S = 300;
+const MAX_WEBHOOK_BYTES = 262144;
+const WEBHOOK_SCRIPT_TIMEOUT_MS = 15000;
+
+async function pay(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
+  }
+  const code = url.pathname.replace(/^\/pay\/?/, "").replace(/\/$/, "").toLowerCase();
+  const target = Object.prototype.hasOwnProperty.call(PAY_LINKS, code) ? PAY_LINKS[code] : null;
+  if (!target) {
+    const page = await env.ASSETS.fetch(new Request(new URL("/404.html", url.origin)));
+    return new Response(page.body, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", ...COMMON_HEADERS } });
+  }
+  const dest = new URL(target);
+  const inv = url.searchParams.get("i");
+  if (validInvoice(inv)) dest.searchParams.set("client_reference_id", inv);
+  const em = url.searchParams.get("e");
+  if (validPayEmail(em)) dest.searchParams.set("prefilled_email", em);
+  return new Response(null, { status: 302, headers: { Location: dest.toString(), ...COMMON_HEADERS } });
+}
+
+function hexOf(buf) {
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sameHex(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Stripe's v1 scheme: HMAC-SHA256 of "<t>.<raw body>" with the endpoint secret, within 5 minutes of t.
+async function verifyStripe(body, header, secrets, nowSec) {
+  if (!header || !secrets.length) return false;
+  let t = null;
+  const sigs = [];
+  for (const part of header.split(",")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (k === "t") t = v;
+    else if (k === "v1") sigs.push(v.toLowerCase());
+  }
+  if (!t || !/^\d{1,12}$/.test(t) || !sigs.length) return false;
+  if (Math.abs(nowSec - Number(t)) > STRIPE_TOLERANCE_S) return false;
+  const enc = new TextEncoder();
+  for (const secret of secrets) {
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = hexOf(await crypto.subtle.sign("HMAC", key, enc.encode(t + "." + body)));
+    if (sigs.some((s) => sameHex(mac, s))) return true;
+  }
+  return false;
+}
+
+// A paid Checkout session as a processor-neutral event, or null for anything else.
+function paidEvent(event) {
+  if (!event || event.type !== "checkout.session.completed") return null;
+  const s = event.data && event.data.object;
+  if (!s || s.object !== "checkout.session" || s.mode !== "payment" || s.payment_status !== "paid") return null;
+  const cd = s.customer_details || {};
+  const md = s.metadata || {};
+  return {
+    kind: "paid",
+    ref: validInvoice(s.client_reference_id) ? s.client_reference_id : "",
+    amount: Math.round(Number(s.amount_total) || 0) / 100,
+    currency: String(s.currency || ""),
+    paidAt: new Date((Number(event.created) || Date.now() / 1000) * 1000).toISOString(),
+    processorRef: String(s.id || ""),
+    email: String(cd.email || "").slice(0, 254),
+    name: String(cd.name || "").slice(0, 120),
+    offer: String(md.offer || ""), pricing: String(md.pricing || ""), addon: String(md.addon || ""),
+    livemode: event.livemode === true,
+  };
+}
+
+async function stripeWebhook(request, env) {
+  const plain = (text, status) => new Response(text, { status, headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" } });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+  const secrets = String(env.STRIPE_WEBHOOK_SECRET || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!secrets.length || !env.T114_SECRET) return plain("Not configured", 503);
+  const len = parseInt(request.headers.get("Content-Length") || "0", 10);
+  if (len > MAX_WEBHOOK_BYTES) return plain("Too large", 413);
+  const body = await request.text();
+  if (body.length > MAX_WEBHOOK_BYTES) return plain("Too large", 413);
+  if (!(await verifyStripe(body, request.headers.get("Stripe-Signature"), secrets, Math.floor(Date.now() / 1000)))) {
+    return plain("Bad signature", 400);
+  }
+  let event;
+  try { event = JSON.parse(body); } catch { return plain("Bad body", 400); }
+  const paid = paidEvent(event);
+  if (!paid) return plain("Ignored", 200);
+  if (!paid.processorRef) return plain("Bad body", 400);
+  let res;
+  try {
+    const r = await fetch(T114_EXEC, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ secret: env.T114_SECRET, action: "payment", ...paid }),
+      redirect: "follow",
+      signal: AbortSignal.timeout(WEBHOOK_SCRIPT_TIMEOUT_MS),
+    });
+    res = JSON.parse(await r.text());
+  } catch {
+    res = null;
+  }
+  if (!res || res.ok !== true) return plain("Try again", 500);
+  return plain("Logged", 200);
 }
