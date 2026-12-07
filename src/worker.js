@@ -479,9 +479,23 @@ function confirmPage(c, data, note = "") {
   const done = data.confirmed.length
     ? `<h2>Already confirmed</h2>${data.confirmed.map((x) => `<div class="card"><b>${esc(x.title)}</b><div class="meta">Confirmed ${esc(mmdd(x.on))}</div></div>`).join("")}`
     : "";
+  const items = data.items || [];
+  const prefill = items.length
+    ? `<h2>${data.finalReport ? "For the final report" : "For the check-in summary"}</h2><p class="meta">${data.finalReport ? "Confirmed items are Done; everything else is Open." : "Marked done stays In progress until you confirm it."} Email questions used: ${esc(data.questions || 0)} of 12.</p>` +
+      items.map((x) => `<div class="card"><b>${x.gap ? `${esc(x.gap)}. ` : ""}${esc(x.title)}</b><div class="meta">${esc([x.status, x.owner, x.notes].filter(Boolean).join(" · "))}</div></div>`).join("")
+    : "";
   return htmlResponse(planShell("Confirm at the check-in", `<div class="org">${esc(data.org)}</div><h1>Confirm at the check-in</h1>
 ${data.nextCheckIn ? `<p class="meta">Next check-in ${esc(whenText(data.nextCheckIn))}. Confirm moves an item to done for good. Not yet puts it back to In progress.</p>` : `<p class="meta">Confirm moves an item to done for good. Not yet puts it back to In progress.</p>`}
-${note ? `<p class="note">${esc(note)}</p>` : ""}${list}${done}`));
+${note ? `<p class="note">${esc(note)}</p>` : ""}${list}${done}${prefill}`));
+}
+
+const validMsg = (r) => typeof r === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(r);
+
+function countPage(c, data, r, pick) {
+  const btn = (v, label) => `<form method="post" action="/plan"><input type="hidden" name="do" value="count"><input type="hidden" name="c" value="${esc(c)}"><input type="hidden" name="r" value="${esc(r)}"><input type="hidden" name="v" value="${v}"><button class="btn${v === pick ? " gold" : ""}" type="submit">${label}</button></form>`;
+  return htmlResponse(planShell("Count this reply?", `<div class="org">${esc(data.org)}</div><h1>Count this reply?</h1>
+<p style="margin-top:12px">Count it adds one to this client's email questions (${esc(data.questions || 0)} of 12 used so far). Not a question leaves the count as it is.</p>
+<div class="row2">${btn("yes", "Count it")}${btn("no", "Not a question")}</div>`));
 }
 
 // Layer 3: the pages behind the weekly email's links. Each asks first; only the button press changes anything.
@@ -537,7 +551,13 @@ async function plan(request, env, url) {
     if (c !== null) {
       if (!validToken(c)) return planError("notfound");
       const data = await callScript(T114_EXEC, { secret, action: "confirmread", token: c, ipKey: key });
-      return data.ok ? confirmPage(c, data) : planError(data.error);
+      if (!data.ok) return planError(data.error);
+      if (url.searchParams.get("a") === "count") {
+        const r = url.searchParams.get("r");
+        if (!validMsg(r)) return planError("invalid");
+        return countPage(c, data, r, url.searchParams.get("v"));
+      }
+      return confirmPage(c, data);
     }
     const t = url.searchParams.get("t");
     const g = url.searchParams.get("g");
@@ -564,6 +584,16 @@ async function plan(request, env, url) {
     const form = await readForm(request);
     if (!form) return planError("server");
     const act = form.get("do") || "save";
+
+    if (act === "count") {
+      const c = form.get("c"), r = form.get("r"), v = form.get("v");
+      if (!validToken(c)) return planError("notfound");
+      if (!validMsg(r) || (v !== "yes" && v !== "no")) return planError("invalid");
+      const res = await callScript(T114_EXEC, { secret, action: "count", token: c, msg: r, verdict: v, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      const text = res.already ? `This reply was already handled. ${res.total} of 12 email questions used.` : res.counted ? `Counted. ${res.total} of 12 email questions used.` : `Not counted. ${res.total} of 12 email questions used.`;
+      return htmlResponse(planShell("Done", `<div class="done">${CHECK_SVG}<h1>${res.counted && !res.already ? "Counted" : "Done"}</h1></div><p style="margin-top:16px">${esc(text)}</p><a class="link" href="/plan?c=${encodeURIComponent(c)}">Open the confirm page</a>`));
+    }
 
     if (act === "confirm") {
       const c = form.get("c"), g = form.get("g"), verdict = form.get("verdict");
