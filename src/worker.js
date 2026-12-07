@@ -2,11 +2,13 @@
 // Static files are served from ./public. The Worker runs first only for
 // /sample, /sample/*, /geo.js, /plan and /email (see run_worker_first in wrangler.jsonc).
 //
-// /plan: the weekly progress email's gap pages (T114). The Worker reads and
+// /plan: the weekly progress email's pages (T114): the client's list, each gap
+// page, stuck reasons, hand it off, not mine, stop the emails, the read-only
+// list after day 90, and Jared's private confirm page (?c=). The Worker reads and
 // saves through the T114 Apps Script web app, server to server, with the shared
 // secret env.T114_SECRET (a Worker secret). Visitors never open a Google
 // address, so their Google sign-ins never matter. Opening a page only reads;
-// only pressing Save changes anything, so email scanners change nothing.
+// only a button press (a form POST) changes anything, so email scanners change nothing.
 //
 // /email: the assessment's unsubscribe, reply and scope pages (D107), read
 // from the assessment web app the same way. The button on each page posts
@@ -153,7 +155,7 @@ const PAGE_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 
 function esc(s) {
@@ -201,102 +203,392 @@ function htmlResponse(html, status = 200) {
 
 /* ---------------------------------- /plan ---------------------------------- */
 
-// Layer 1 pages: plain and working. Layer 2 replaces the look and wording after Jared approves the mockups.
+// Layer 2: the branded pages, built to the mockups Jared approved on 2026-12-06. Wording is draft until layer 5.
+// Every page is a plain HTML form with no script. Opening any link only reads; each change needs a button press (POST).
+
+const ANSWERS = ["Done", "In progress", "Not started", "Stuck", "No change"];
+const S_KEYS = { done: "Done", progress: "In progress", notstarted: "Not started", nochange: "No change" };
+const REASONS = [
+  ["start", "I don't know where to start"],
+  ["waiting", "I'm waiting on someone else"],
+  ["access", "I don't have the login or access"],
+  ["money", "It needs money approved"],
+  ["time", "No time yet"],
+];
+const REASON_LABEL = Object.fromEntries(REASONS);
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+const validContact = (x) => typeof x === "string" && /^[A-Za-z0-9-]{1,30}$/.test(x);
+
+function mmdd(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  return m ? `${m[2]}-${m[3]}-${m[1]}` : "";
+}
+
+function dayName(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  return m ? DAYS[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()] : "";
+}
+
+function whenText(iso) {
+  return iso ? `${dayName(iso)} ${mmdd(iso)}` : "";
+}
+
+// Keeps an MM-DD-YYYY date on one line in already-escaped text.
+const nb = (html) => String(html).replace(/(\d{2}-\d{2}-\d{4})/g, '<span class="nw">$1</span>');
+
+function sizeText(g) {
+  if (g.timeLabel) return `About ${String(g.timeLabel).replace(/^about\s+/i, "")} (estimate)`;
+  return g.handsOn ? "Hands-on" : "";
+}
+
+const planHref = (t, extra = "") => `/plan?t=${encodeURIComponent(t)}${extra}`;
+const gapHref = (t, g, extra = "") => planHref(t, `&amp;g=${encodeURIComponent(g.fix)}${extra}`);
+
 function planShell(title, inner) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)}</title>
 <style>
-body{margin:0;background:#F7F3EA;color:#0F1B2D;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:17px;line-height:1.5}
-main{max-width:560px;margin:0 auto;padding:24px 18px 48px}
-.brand{font-family:Georgia,"Times New Roman",serif;font-size:20px;border-bottom:2px solid #D4A857;padding-bottom:8px;margin-bottom:20px}
-h1{font-family:Georgia,"Times New Roman",serif;font-size:24px;font-weight:normal;margin:0 0 12px}
-.card{background:#fff;border-radius:8px;padding:16px 18px;margin:0 0 12px;border:1px solid #e6dfcf}
-.muted{color:#55606e;font-size:15px}
+@font-face{font-family:"Fraunces";font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/fonts/fraunces-latin-opsz.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/fonts/inter-latin-wght.woff2) format("woff2")}
+*{box-sizing:border-box}
+body{margin:0;background:#F7F3EA;color:#0F1B2D;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:16px;line-height:1.5}
+main{max-width:560px;margin:0 auto;padding:22px 20px 48px}
+.brand{font-family:Fraunces,Georgia,serif;font-size:18px;border-bottom:2px solid #D4A857;padding-bottom:8px;margin-bottom:18px}
+h1{font-family:Fraunces,Georgia,serif;font-weight:600;font-size:24px;line-height:1.25;margin:4px 0 0}
+h2{font-family:Fraunces,Georgia,serif;font-weight:600;font-size:20px;margin:22px 0 10px}
+p{margin:0 0 12px}
 a{color:#0F1B2D}
-a.row{display:block;text-decoration:none;min-height:44px}
-fieldset{border:0;margin:0 0 16px;padding:0}
-label{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
-input[type=radio]{width:22px;height:22px;margin:0}
-button{background:#D4A857;color:#0F1B2D;font-weight:bold;font-size:17px;border:0;border-radius:6px;min-height:48px;padding:0 28px;cursor:pointer}
+.org{font-size:13px;color:#4A5566}
+.meta{font-size:14px;color:#4A5566;margin-top:4px}
+.card{background:#fff;border:1px solid #E6DFCF;border-radius:8px;padding:14px 16px;margin:0 0 10px}
+.card b{display:block}
+.label{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#6b5114}
+.note{background:#fff;border:1px solid #D4A857;border-radius:8px;padding:12px 14px;margin:14px 0 0;font-size:15px}
+.link{display:flex;align-items:center;min-height:44px}
+.link.strong{font-weight:600}
+fieldset{border:0;margin:16px 0 0;padding:0}
+legend{font-size:14px;color:#4A5566;margin-bottom:8px;padding:0}
+.opt{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 14px;background:#fff;border:1px solid #E6DFCF;border-radius:8px;font-size:16px;cursor:pointer;margin:0 0 8px}
+.opt input{width:22px;height:22px;margin:0;accent-color:#0F1B2D;flex:none}
+.save{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;background:#D4A857;color:#0F1B2D;border:0;border-radius:8px;font:600 17px Inter,system-ui,sans-serif;cursor:pointer;margin-top:8px}
+.hint{font-size:13px;color:#4A5566;text-align:center;margin:8px 0 0}
+.bar{height:10px;background:#E6DFCF;border-radius:5px;margin-top:10px;overflow:hidden}
+.bar span{display:block;height:10px;background:#0F1B2D}
+.tally{background:#0F1B2D;color:#F7F3EA;border-radius:8px;padding:16px 18px;margin:14px 0}
+.tally b{font-family:Fraunces,Georgia,serif;font-size:30px;color:#D4A857;font-weight:600;display:block}
+.row2{display:flex;gap:8px;margin-top:10px}
+.row2 form{flex:1}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;border-radius:8px;font:600 16px Inter,system-ui,sans-serif;cursor:pointer;border:1.5px solid #0F1B2D;background:#fff;color:#0F1B2D}
+.btn.gold{background:#D4A857;border-color:#D4A857}
+.done{display:flex;align-items:center;gap:12px}
+.done h1{font-size:28px;margin:0}
+.foot{margin-top:26px;font-size:13px;color:#4A5566}
+.nw{white-space:nowrap}
 </style></head><body><main><div class="brand">Jared White Consulting</div>${inner}</main></body></html>`;
 }
 
 function planMessage(title, text, status = 200) {
-  return htmlResponse(planShell(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>`), status);
+  return htmlResponse(planShell(title, `<h1>${esc(title)}</h1><p style="margin-top:12px">${esc(text)}</p>`), status);
 }
 
 function planError(error) {
   if (error === "notfound") return planMessage("Link not valid", "This link is not valid or has been replaced. Reply to my last email and I will send you a new one.", 404);
   if (error === "slow") return planMessage("Please wait", "Too many links were tried from here. Please wait ten minutes and try again.", 429);
-  if (error === "readonly") return planMessage("Plan ended", "This plan has ended, so it can no longer be changed.", 200);
+  if (error === "readonly") return planMessage("This plan has ended", "This plan has ended, so it can no longer be changed.", 200);
   if (error === "closed") return planMessage("Not open yet", "This plan is not open for updates yet.", 200);
   if (error === "forbidden") return planMessage("Not on your list", "That item is not on your list, so nothing was changed.", 403);
+  if (error === "invalid") return planMessage("Nothing was changed", "Something about that choice was not right, so nothing was changed. Please go back and try again.", 400);
   return planMessage("Something went wrong", "Something went wrong. Please try again in a few minutes, or reply to my last email.", 502);
 }
 
 function statusLine(g) {
   if (g.jared) return "I'm doing this one.";
-  if (g.confirmed) return "Done.";
+  if (g.confirmed) return "Done";
   if (g.reportedDone) return "You marked this done. I'll confirm it at our next check-in.";
   return g.status;
 }
 
-function planList(t, data) {
-  const ended = data.state === "ended" || data.state === "notyet";
-  if (ended) {
-    return htmlResponse(planShell("Your plan", `<h1>${data.state === "notyet" ? "Not open yet" : "This plan has ended"}</h1><p>${data.state === "notyet" ? "This plan is not open for updates yet." : "This plan has ended."}</p>`));
-  }
-  const readonly = data.state === "readonly";
-  const items = data.gaps.map((g) => {
-    const owner = g.owner && !g.jared ? `<div class="muted">${esc(g.owner)}</div>` : "";
-    const size = g.timeLabel ? ` <span class="muted">(${esc(g.timeLabel)}, estimate)</span>` : "";
-    const head = `<strong>${esc(g.title)}</strong>${size}${owner}<div class="muted">${esc(statusLine(g))}</div>`;
-    return g.canEdit && !readonly
-      ? `<div class="card"><a class="row" href="/plan?t=${encodeURIComponent(t)}&amp;g=${encodeURIComponent(g.fix)}">${head}<div>Update</div></a></div>`
-      : `<div class="card">${head}</div>`;
-  });
-  const top = readonly ? "<p>This plan has ended. Here is where each item stands.</p>" : "";
-  return htmlResponse(planShell("Your plan", `<h1>${esc(data.org || "Your plan")}</h1>${top}${items.join("") || "<p>Nothing on your list right now.</p>"}`));
+function stuckLine(g) {
+  if (!g.stuck) return "";
+  if (g.stuckReason === "waiting" && g.waitingSince) return `Waiting on someone since ${mmdd(g.waitingSince)}`;
+  return `Stuck: ${REASON_LABEL[g.stuckReason] || "I'm stuck"}`;
 }
 
-function planGap(t, g, preselect) {
-  const current = STATUSES.includes(preselect) ? preselect : g.status;
-  const choices = STATUSES.map((s) => `<label><input type="radio" name="status" value="${esc(s)}"${s === current ? " checked" : ""}> ${esc(s)}</label>`).join("");
-  const size = g.timeLabel ? `<p class="muted">About how long: ${esc(g.timeLabel)} (estimate)</p>` : "";
-  return htmlResponse(planShell(g.title, `<h1>${esc(g.title)}</h1>${size}<p class="muted">Now: ${esc(statusLine(g))}</p>
-<form method="post" action="/plan"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
-<fieldset><legend class="muted">Pick one, then press Save. Nothing changes until you do.</legend>${choices}</fieldset>
-<button type="submit">Save</button></form>
-<p><a href="/plan?t=${encodeURIComponent(t)}">Back to your list</a></p>`));
+function nudgeLink(g) {
+  const subject = `Checking in: ${g.title}`;
+  const body = `Hi,\n\nChecking in on this one: ${g.title}. Where does it stand?\n\nThanks`;
+  return `<a class="link strong" href="mailto:?subject=${esc(encodeURIComponent(subject))}&amp;body=${esc(encodeURIComponent(body))}">Nudge them</a>`;
+}
+
+function checkInSentence(iso) {
+  return iso ? `before our next check-in on ${mmdd(iso)}` : "before our next check-in";
+}
+
+function gapCard(t, g, data) {
+  const parts = [];
+  if (data.role === "main" && g.owner && !g.jared) parts.push(g.owner === data.name ? "You" : g.owner);
+  const size = sizeText(g);
+  if (size) parts.push(size);
+  parts.push(g.stuck ? stuckLine(g) : statusLine(g));
+  const meta = nb(parts.map(esc).join(" · "));
+  const update = g.canEdit ? `<a class="link strong" href="${gapHref(t, g)}">Update</a>` : "";
+  return `<div class="card"><b>${esc(g.title)}</b><div class="meta">${meta}</div>${update}</div>`;
+}
+
+function sortGaps(list) {
+  return list.slice().sort((a, b) => (a.startHere !== b.startHere ? (a.startHere ? -1 : 1) : a.windowNo - b.windowNo || (parseInt(a.planGap, 10) || 999) - (parseInt(b.planGap, 10) || 999)));
+}
+
+function progress(data) {
+  const c = data.counts || { total: 0, done: 0, inProgress: 0, notStarted: 0 };
+  const pct = c.total ? Math.round((c.done / c.total) * 100) : 0;
+  return `<div style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h2 style="margin:0">${c.done} of ${c.total} done</h2><span class="meta" style="margin:0">${c.inProgress} in progress, ${c.notStarted} not started</span></div>
+<div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
+${data.nextCheckIn ? `<p class="meta" style="margin-top:10px">Our next check-in is ${esc(whenText(data.nextCheckIn))}.</p>` : ""}</div>`;
+}
+
+function planList(t, data) {
+  if (data.state === "ended" || data.state === "notyet") {
+    const notyet = data.state === "notyet";
+    return htmlResponse(planShell("Your plan", `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>${notyet ? "Not open yet" : "This plan has ended"}</h1><p style="margin-top:12px">${notyet ? "This plan is not open for updates yet." : "This plan has ended."}</p>`));
+  }
+  if (data.state === "readonly") return readOnlyPage(data);
+  const open = data.gaps.filter((g) => !g.confirmed);
+  // After the last window's check-in there is no new window: the last one stays "for now".
+  const curW = Math.min(data.window || 1, Math.max(1, ...data.gaps.map((g) => g.windowNo || 1)));
+  const now = sortGaps(open.filter((g) => g.windowNo === curW));
+  const earlier = sortGaps(open.filter((g) => g.windowNo < curW));
+  const later = open.filter((g) => g.windowNo > curW).length;
+  const confirmed = data.gaps.filter((g) => g.confirmed).length;
+  const section = (title, list) => (list.length ? `<h2>${title}</h2>${list.map((g) => gapCard(t, g, data)).join("")}` : "");
+  let body = section("Your items for now", now) + section("Still open from earlier", earlier);
+  if (!now.length && !earlier.length) body += `<p style="margin-top:16px">Nothing is open on your list right now.</p>`;
+  const notes = [];
+  if (later) notes.push(`${later} more ${later === 1 ? "item opens" : "items open"} up after our next check-in.`);
+  if (confirmed) notes.push(`${confirmed} ${confirmed === 1 ? "item is" : "items are"} done and confirmed.`);
+  const stopped = data.stopped ? `<p class="note">You stopped my weekly emails. Reply to any of my emails to start them again.</p>` : "";
+  return htmlResponse(planShell("Your plan", `<div class="org">${esc(data.org)}</div><h1>Your plan</h1>${progress(data)}${stopped}${body}
+${notes.map((n) => `<p class="meta">${esc(n)}</p>`).join("")}
+<div class="foot">${data.stopped ? "" : `<a class="link" href="${planHref(t, "&amp;a=stop")}">Stop these weekly emails</a>`}</div>`));
+}
+
+function readOnlyPage(data) {
+  const c = data.counts || { total: 0, done: 0 };
+  const open = data.gaps.filter((g) => !g.confirmed).sort((a, b) => a.windowNo - b.windowNo || (parseInt(a.planGap, 10) || 999) - (parseInt(b.planGap, 10) || 999));
+  const tallyText = data.lastCheckIn ? `done at our final check-in on ${mmdd(data.lastCheckIn)}` : "done";
+  const list = open.length
+    ? `<p>Still open, in the order I would take them. Each one is in your final report with what needs doing and why.</p>${open.map((g, i) => `<div class="card"><b>${i + 1}. ${esc(g.title)}</b>${g.planGap ? `<div class="meta">Gap ${esc(g.planGap)} in your final report</div>` : ""}</div>`).join("")}`
+    : `<p>Everything on your list is done.</p>`;
+  const dates = data.day90 ? `<p class="meta" style="margin-top:14px">Email questions ended on ${mmdd(data.day90)}. This list stays here until ${mmdd(data.readonlyUntil)}.</p>` : "";
+  return htmlResponse(planShell("This plan has ended", `<div class="org">${esc(data.org)}</div><h1>This plan has ended</h1>
+<div class="tally"><b>${c.done} of ${c.total}</b>${esc(tallyText)}</div>${list}${dates}`));
+}
+
+function gapHead(data, g) {
+  const parts = [];
+  const size = sizeText(g);
+  if (size) parts.push(size);
+  if (data.role === "main" && g.owner && !g.jared) parts.push(g.owner === data.name ? "You" : g.owner);
+  return `<div class="org">${esc(data.org)}</div><h1>${esc(g.title)}</h1>${parts.length ? `<div class="meta">${parts.map(esc).join(" · ")}</div>` : ""}`;
+}
+
+function radio(name, value, label, checked, required = false) {
+  return `<label class="opt"><input type="radio" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}${required ? " required" : ""}> ${esc(label)}</label>`;
+}
+
+function gapPage(t, data, g, pick) {
+  const current = ANSWERS.includes(pick) ? pick : g.reportedDone ? "Done" : g.status;
+  const choices = [["Done", "Done"], ["In progress", "In progress"], ["Not started", "Not started"], ["Stuck", "I'm stuck"], ["No change", "No change this week"]]
+    .map(([v, l]) => radio("status", v, l, v === current)).join("");
+  const stuck = g.stuck ? `<div class="note">${nb(esc(stuckLine(g)))}${g.stuckReason === "waiting" ? nudgeLink(g) : ""}</div>` : "";
+  const pointer = g.handsOn
+    ? `<div class="card" style="margin-top:16px"><b>This one is hands-on</b><div class="meta">${g.planGap ? `Gap ${esc(g.planGap)} in your plan` : "Your plan"} says what needs doing, why it matters and by when. Hand that page to whoever helps you with it.</div></div>`
+    : "";
+  const links = [];
+  if (data.role === "main" && (data.contacts || []).length) links.push(`<a class="link strong" href="${gapHref(t, g, "&amp;a=give")}">Give this to someone else</a>`);
+  if (data.role === "owner" && g.mine) links.push(`<a class="link strong" href="${gapHref(t, g, "&amp;a=notmine")}">This isn't mine</a>`);
+  links.push(`<a class="link" href="${planHref(t)}">Back to your list</a>`);
+  return htmlResponse(planShell(g.title, `${gapHead(data, g)}<div style="font-size:14px;margin-top:4px">Now: <strong>${esc(statusLine(g))}</strong></div>${stuck}
+<form method="post" action="/plan"><input type="hidden" name="do" value="save"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
+<fieldset><legend>Where is it? Pick one, then press Save.</legend>${choices}</fieldset>
+<button class="save" type="submit">Save</button><p class="hint">Nothing changes until you press Save.</p></form>${pointer}
+<div style="margin-top:10px">${links.join("")}</div>`));
+}
+
+function stuckPage(t, data, g, note = "") {
+  const choices = REASONS.map(([k, l], i) => radio("reason", k, l, g.stuck && g.stuckReason === k, i === 0)).join("");
+  return htmlResponse(planShell("What's in the way?", `<div class="org">${esc(g.title)}</div><h1>What's in the way?</h1>${note ? `<p class="note">${esc(note)}</p>` : ""}
+<form method="post" action="/plan"><input type="hidden" name="do" value="stuck"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
+<fieldset><legend>Pick the closest one, then press Save.</legend>${choices}</fieldset>
+<button class="save" type="submit">Save</button></form>
+<p class="meta" style="margin-top:14px">I'll see this ${esc(checkInSentence(data.nextCheckIn))}.</p>
+<a class="link" href="${gapHref(t, g)}">Back</a>`));
+}
+
+function givePage(t, data, g) {
+  const choices = data.contacts.map((c, i) => radio("to", c.id, c.name, false, i === 0)).join("");
+  return htmlResponse(planShell("Give this to someone else", `<div class="org">${esc(g.title)}</div><h1>Give this to someone else</h1>
+<p style="margin-top:12px">Pick who should take it. I'll email them this item right away, and you will still see their progress.</p>
+<form method="post" action="/plan"><input type="hidden" name="do" value="give"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
+<fieldset><legend>Who should take it?</legend>${choices}</fieldset>
+<button class="save" type="submit">Send it to them</button></form>
+<p class="meta" style="margin-top:14px">Someone new? Reply to my last email with their name and work email, and I will add them.</p>
+<a class="link" href="${gapHref(t, g)}">Back</a>`));
+}
+
+function notMinePage(t, data, g) {
+  return htmlResponse(planShell("This isn't mine", `<div class="org">${esc(g.title)}</div><h1>This isn't mine</h1>
+<p style="margin-top:12px">Press the button and I'll send this item back to the person who set up the plan with me, so they can find the right person.</p>
+<form method="post" action="/plan"><input type="hidden" name="do" value="notmine"><input type="hidden" name="t" value="${esc(t)}"><input type="hidden" name="g" value="${esc(g.fix)}">
+<button class="save" type="submit">Send it back</button></form>
+<a class="link" href="${gapHref(t, g)}">Back</a>`));
+}
+
+function stopPage(t, data) {
+  if (data.stopped) return planMessage("Already stopped", "My weekly emails to you are already stopped. To start them again, reply to any of my emails.");
+  return htmlResponse(planShell("Stop the weekly emails?", `${data.org ? `<div class="org">${esc(data.org)}</div>` : ""}<h1>Stop the weekly emails?</h1>
+<p style="margin-top:12px">You will stop getting my weekly emails about your plan, including items someone passes to you. Our check-ins and email questions continue.</p>
+<form method="post" action="/plan"><input type="hidden" name="do" value="stop"><input type="hidden" name="t" value="${esc(t)}">
+<button class="save" type="submit">Stop the weekly emails</button></form>
+${data.state === "active" ? `<a class="link" href="${planHref(t)}">Back to your list</a>` : ""}`));
+}
+
+const CHECK_SVG = `<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="17" fill="#0F1B2D"/><path d="M11 18.5l5 5 9-10" fill="none" stroke="#D4A857" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+function savedPage(t, res, answer) {
+  const g = res.gap;
+  let msg;
+  if (answer === "No change") msg = "Thanks. No change this week.";
+  else if (answer === "Stuck") msg = `Thanks. I'll see this ${checkInSentence(res.nextCheckIn)}.`;
+  else if (g.reportedDone) msg = `You marked this done. I'll confirm it at our next check-in${res.nextCheckIn ? ` on ${mmdd(res.nextCheckIn)}` : ""}.`;
+  else msg = `Now: ${g.status}.`;
+  const waiting = answer === "Stuck" && g.stuckReason === "waiting" ? `<div class="meta">${nb(esc(stuckLine(g)))}</div>${nudgeLink(g)}` : "";
+  const next = res.next
+    ? `<div class="card"><div class="label">Next on your list</div><b style="margin-top:4px">${esc(res.next.title)}</b>${sizeText(res.next) ? `<div class="meta">${esc(sizeText(res.next))}</div>` : ""}<a class="link strong" href="${gapHref(t, res.next)}">Update this one</a></div>`
+    : "";
+  return htmlResponse(planShell("Saved", `<div class="done">${CHECK_SVG}<h1>Saved</h1></div>
+<div class="card" style="margin-top:18px"><b>${esc(g.title)}</b><p style="margin:6px 0 0">${esc(msg)}</p>${waiting}</div>${next}
+<a class="link" href="${planHref(t)}">Back to your list</a>`));
+}
+
+function confirmPage(c, data, note = "") {
+  if (!data.open) return planMessage("This plan has ended", "This plan has ended, so nothing can be confirmed now.");
+  const item = (x) => `<div class="card"><b>${esc(x.title)}</b><div class="meta">${esc([x.owner, x.on ? `marked done ${mmdd(x.on)}` : ""].filter(Boolean).join(" · "))}</div>
+<div class="row2">${[["confirm", "Confirm", " gold"], ["notyet", "Not yet", ""]].map(([v, l, cls]) => `<form method="post" action="/plan"><input type="hidden" name="do" value="confirm"><input type="hidden" name="c" value="${esc(c)}"><input type="hidden" name="g" value="${esc(x.fix)}"><input type="hidden" name="verdict" value="${v}"><button class="btn${cls}" type="submit">${l}</button></form>`).join("")}</div></div>`;
+  const list = data.reported.length ? data.reported.map(item).join("") : `<p style="margin-top:14px">Nothing is waiting for confirmation.</p>`;
+  const done = data.confirmed.length
+    ? `<h2>Already confirmed</h2>${data.confirmed.map((x) => `<div class="card"><b>${esc(x.title)}</b><div class="meta">Confirmed ${esc(mmdd(x.on))}</div></div>`).join("")}`
+    : "";
+  return htmlResponse(planShell("Confirm at the check-in", `<div class="org">${esc(data.org)}</div><h1>Confirm at the check-in</h1>
+${data.nextCheckIn ? `<p class="meta">Next check-in ${esc(whenText(data.nextCheckIn))}. Confirm moves an item to done for good. Not yet puts it back to In progress.</p>` : `<p class="meta">Confirm moves an item to done for good. Not yet puts it back to In progress.</p>`}
+${note ? `<p class="note">${esc(note)}</p>` : ""}${list}${done}`));
 }
 
 async function plan(request, env, url) {
   const secret = env.T114_SECRET;
   if (!secret) return planError("server");
   const key = await callerKey(request, secret);
+  const read = (t) => callScript(T114_EXEC, { secret, action: "read", token: t, ipKey: key });
 
   if (request.method === "GET" || request.method === "HEAD") {
+    const c = url.searchParams.get("c");
+    if (c !== null) {
+      if (!validToken(c)) return planError("notfound");
+      const data = await callScript(T114_EXEC, { secret, action: "confirmread", token: c, ipKey: key });
+      return data.ok ? confirmPage(c, data) : planError(data.error);
+    }
     const t = url.searchParams.get("t");
     const g = url.searchParams.get("g");
+    const a = url.searchParams.get("a");
     if (!validToken(t)) return planError("notfound");
-    const data = await callScript(T114_EXEC, { secret, action: "read", token: t, ipKey: key });
+    const data = await read(t);
     if (!data.ok) return planError(data.error);
+    if (a === "stop" && g === null) return stopPage(t, data);
     if (g === null) return planList(t, data);
     const gap = validFix(g) ? (data.gaps || []).find((x) => x.fix === g) : null;
     if (!gap) return planError("forbidden");
     if (!gap.canEdit) return planList(t, data);
-    return planGap(t, gap, url.searchParams.get("s"));
+    if (a === "give" && data.role === "main" && (data.contacts || []).length) return givePage(t, data, gap);
+    if (a === "notmine" && data.role === "owner" && gap.mine) return notMinePage(t, data, gap);
+    const s = url.searchParams.get("s");
+    if (s === "stuck") return stuckPage(t, data, gap);
+    return gapPage(t, data, gap, S_KEYS[s] || (STATUSES.includes(s) ? s : null));
   }
 
   if (request.method === "POST") {
     const form = await readForm(request);
     if (!form) return planError("server");
-    const t = form.get("t"), g = form.get("g"), status = form.get("status");
+    const act = form.get("do") || "save";
+
+    if (act === "confirm") {
+      const c = form.get("c"), g = form.get("g"), verdict = form.get("verdict");
+      if (!validToken(c)) return planError("notfound");
+      if (!validFix(g) || (verdict !== "confirm" && verdict !== "notyet")) return planError("invalid");
+      const res = await callScript(T114_EXEC, { secret, action: "confirm", token: c, gap: g, verdict, ipKey: key });
+      if (!res.ok && res.error !== "forbidden") return planError(res.error);
+      const data = await callScript(T114_EXEC, { secret, action: "confirmread", token: c, ipKey: key });
+      if (!data.ok) return planError(data.error);
+      const note = !res.ok ? "That item was already handled, so nothing changed." : verdict === "confirm" ? `Confirmed: ${res.title}.` : `Not yet: ${res.title} is back to In progress.`;
+      return confirmPage(c, data, note);
+    }
+
+    const t = form.get("t");
     if (!validToken(t)) return planError("notfound");
-    if (!validFix(g) || !STATUSES.includes(status)) return planError("forbidden");
+
+    if (act === "stop") {
+      const res = await callScript(T114_EXEC, { secret, action: "stop", token: t, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      return res.already
+        ? planMessage("Already stopped", "My weekly emails to you are already stopped. To start them again, reply to any of my emails.")
+        : planMessage("Stopped", "You won't get any more weekly emails from me about this plan. Our check-ins and email questions continue. To start the emails again, reply to any of my emails.");
+    }
+
+    const g = form.get("g");
+    if (!validFix(g)) return planError("forbidden");
+
+    if (act === "give") {
+      const to = form.get("to");
+      if (!validContact(to)) return planError("invalid");
+      const res = await callScript(T114_EXEC, { secret, action: "handoff", token: t, gap: g, to, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      const text = res.emailed ? `${res.to} has this one now. I emailed it to them just now.` : `${res.to} has this one now. It will be in my next email to them.`;
+      return htmlResponse(planShell("Handed off", `<div class="done">${CHECK_SVG}<h1>Handed off</h1></div><p style="margin-top:16px">${esc(text)}</p><a class="link" href="${planHref(t)}">Back to your list</a>`));
+    }
+
+    if (act === "notmine") {
+      const res = await callScript(T114_EXEC, { secret, action: "notmine", token: t, gap: g, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      return htmlResponse(planShell("Sent back", `<div class="done">${CHECK_SVG}<h1>Sent back</h1></div><p style="margin-top:16px">${esc(`${res.to} has ${res.title} again and will find the right person.`)}</p><a class="link" href="${planHref(t)}">Back to your list</a>`));
+    }
+
+    if (act === "stuck") {
+      const reason = form.get("reason");
+      if (!REASON_LABEL[reason]) {
+        const data = await read(t);
+        if (!data.ok) return planError(data.error);
+        const gap = (data.gaps || []).find((x) => x.fix === g);
+        if (!gap || !gap.canEdit) return planError("forbidden");
+        return stuckPage(t, data, gap, "Pick one reason, then press Save.");
+      }
+      const res = await callScript(T114_EXEC, { secret, action: "save", token: t, gap: g, status: "Stuck", reason, ipKey: key });
+      if (!res.ok) return planError(res.error);
+      return savedPage(t, res, "Stuck");
+    }
+
+    if (act !== "save") return planError("invalid");
+    const status = form.get("status");
+    if (!ANSWERS.includes(status)) return planError("forbidden");
+    if (status === "Stuck") {
+      // I'm stuck picked on the gap page: ask for the reason first. Nothing is saved yet.
+      const data = await read(t);
+      if (!data.ok) return planError(data.error);
+      const gap = (data.gaps || []).find((x) => x.fix === g);
+      if (!gap || !gap.canEdit) return planError(data.state === "readonly" ? "readonly" : "forbidden");
+      return stuckPage(t, data, gap);
+    }
     const res = await callScript(T114_EXEC, { secret, action: "save", token: t, gap: g, status, ipKey: key });
     if (!res.ok) return planError(res.error);
-    return htmlResponse(planShell("Saved", `<h1>Saved</h1><p><strong>${esc(res.gap.title)}</strong></p><p>${esc(statusLine(res.gap))}</p>
-<p><a href="/plan?t=${encodeURIComponent(t)}">Back to your list</a></p>`));
+    return savedPage(t, res, status);
   }
 
   return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, POST", "Cache-Control": "no-store" } });
