@@ -7,7 +7,7 @@
 "use strict";
 
 var CFG = {
-  API: "https://script.google.com/macros/s/AKfycbysewzPc2GTYLi1JgDoLLy1Kbe8GQnOkqfk6UhthyJCl1oE_na1gI__1uU0KXSbqRK0Tg/exec",
+  API: "https://script.google.com/macros/s/AKfycbzaZ44SzpouYKMK28GGCdJa9tf0J8aNCZeUnI0OTJi4JcX6I582SA43B_ARC6wdyFLE/exec",
   SITEKEY: "0x4AAAAAAGYZRKn5LQROWo-6",
   TURNSTILE_JS: "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
   BOOK: "https://calendar.app.google/QzWCcHwZWCmaJaad9",
