@@ -406,8 +406,9 @@ function gapPage(t, data, g, pick) {
   const choices = [["Done", "Done"], ["In progress", "In progress"], ["Not started", "Not started"], ["Stuck", "I'm stuck"], ["No change", "No change this week"]]
     .map(([v, l]) => radio("status", v, l, v === current)).join("");
   const stuck = g.stuck ? `<div class="note">${nb(esc(stuckLine(g)))}${g.stuckReason === "waiting" ? nudgeLink(g) : ""}</div>` : "";
-  const pointer = g.handsOn
-    ? `<div class="card" style="margin-top:16px"><b>This one is hands-on</b><div class="meta">${g.planGap ? `Gap ${esc(g.planGap)} in your plan` : "Your plan"} says what needs doing, why it matters and by when. Hand that page to whoever helps you with it.</div></div>`
+  // The plan pointer shows only when the gap has a number in the plan (spec: plan pointer on Hands-on gaps; Fable review 12-07-2026).
+  const pointer = g.handsOn && g.planGap
+    ? `<div class="card" style="margin-top:16px"><b>This one is hands-on</b><div class="meta">Gap ${esc(g.planGap)} in your plan says what needs doing, why it matters and by when. Hand that page to whoever helps you with it.</div></div>`
     : "";
   const links = [];
   if (data.role === "main" && (data.contacts || []).length) links.push(`<a class="link strong" href="${gapHref(t, g, "&amp;a=give")}">Give this to someone else</a>`);
