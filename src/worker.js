@@ -1,6 +1,7 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test and /manage (see run_worker_first in wrangler.jsonc).
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run and /manage
+// (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
 // page, stuck reasons, hand it off, not mine, stop the emails, the read-only
@@ -36,7 +37,11 @@
 // login page (Stripe emails them a one-time code), so the link stays the same if the processor changes.
 //
 // /checks/test?d=<domain>: runs the monthly check engine (src/checks.js, T127) for a short allowlist of test
-// domains and answers JSON, so the engine can be tried live. Client checks will run server to server only.
+// domains and answers JSON, so the engine can be tried live.
+//
+// /checks/run (POST, server to server): the T114 Apps Script sends { secret, domain, website?, provider?,
+// dkimSelector?, confirmed? } with the shared T114_SECRET and gets the engine's JSON back. Client checks run
+// only this way; a wrong or missing secret gets 404 so the route reveals nothing.
 //
 // /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
 // from the connection, rounded to about 7 miles) so the site can work out local
@@ -85,6 +90,9 @@ export default {
     }
     if (url.pathname === "/checks/test") {
       return checksTest(request, url);
+    }
+    if (url.pathname === "/checks/run") {
+      return checksRun(request, env);
     }
     if (url.pathname === "/manage") {
       return manage(request, url);
@@ -996,7 +1004,40 @@ async function stripeWebhook(request, env) {
   return plain("Logged", 200);
 }
 
-// ---------- Monthly check engine test route (T127) ----------
+// ---------- Monthly check engine routes (T127) ----------
+
+const MAX_CHECK_BODY = 2000;
+
+async function sameSecret(a, b) {
+  const enc = new TextEncoder();
+  const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(String(a))), crypto.subtle.digest("SHA-256", enc.encode(String(b)))]);
+  const u = new Uint8Array(x), v = new Uint8Array(y);
+  let diff = 0;
+  for (let i = 0; i < u.length; i++) diff |= u[i] ^ v[i];
+  return diff === 0;
+}
+
+async function checksRun(request, env) {
+  const jsonOut = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  if (!env.T114_SECRET) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  const text = await request.text();
+  if (text.length > MAX_CHECK_BODY) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || typeof body !== "object" || !(await sameSecret(body.secret || "", env.T114_SECRET))) {
+    return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  }
+  const sub = {
+    domain: String(body.domain || "").slice(0, 300),
+    website: String(body.website || "").slice(0, 300),
+    provider: String(body.provider || "").slice(0, 20),
+    dkimSelector: /^[A-Za-z0-9._-]{1,63}$/.test(String(body.dkimSelector || "")) ? String(body.dkimSelector) : "",
+    confirmed: body.confirmed === true,
+  };
+  const result = await runChecks(sub);
+  return jsonOut(result, 200);
+}
 
 const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);
 
