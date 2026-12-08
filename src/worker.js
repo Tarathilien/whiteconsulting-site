@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook and /checks/test (see run_worker_first in wrangler.jsonc).
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test and /manage (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
 // page, stuck reasons, hand it off, not mine, stop the emails, the read-only
@@ -25,6 +25,15 @@
 // env.STRIPE_WEBHOOK_SECRET_TEST (optional) holds a Stripe sandbox's signing secret for end-to-end tests;
 // an event signed with it must be a test-mode event, and Payments.gs lets test events touch JWC-TEST rows only.
 // Invoice numbers are trimmed and uppercased, so "jwc-2026-002 " still finds JWC-2026-002.
+//
+// Monthly check subscriptions (T127, D072, D111): the same webhook also takes the $20 subscription's events
+// (checkout.session.completed in subscription mode, invoice.paid, invoice.payment_failed,
+// customer.subscription.updated and .deleted) for objects marked offer=monthly_check, turns each into a
+// processor-neutral event (subscribed, sub_paid, sub_failed, sub_status, sub_cancelled) and posts it to the T114
+// web app (Subscriptions.gs), which keeps the Monthly check tab of the records sheet.
+//
+// /manage: the "manage or cancel" link in every monthly email. Sends the client to Stripe's customer portal
+// login page (Stripe emails them a one-time code), so the link stays the same if the processor changes.
 //
 // /checks/test?d=<domain>: runs the monthly check engine (src/checks.js, T127) for a short allowlist of test
 // domains and answers JSON, so the engine can be tried live. Client checks will run server to server only.
@@ -76,6 +85,9 @@ export default {
     }
     if (url.pathname === "/checks/test") {
       return checksTest(request, url);
+    }
+    if (url.pathname === "/manage") {
+      return manage(request, url);
     }
     return env.ASSETS.fetch(request);
   },
@@ -854,6 +866,84 @@ function paidEvent(event) {
   };
 }
 
+// ---------- Monthly check subscriptions (T127) ----------
+
+const MONTHLY_OFFER = "monthly_check";
+const PORTAL_LOGIN = "https://billing.stripe.com/p/login/8x24gBb3jgZWgyegCc1VK00";
+
+const isoDay = (sec) => (Number(sec) > 0 ? new Date(Number(sec) * 1000).toISOString().slice(0, 10) : "");
+const idOf = (v) => String(v && typeof v === "object" ? v.id || "" : v || "");
+const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
+
+function fieldValue(fields, key) {
+  const f = (fields || []).find((x) => x && x.key === key);
+  if (!f) return "";
+  return String((f.text && f.text.value) || (f.dropdown && f.dropdown.value) || (f.numeric && f.numeric.value) || "");
+}
+
+// Newer Stripe API versions keep an invoice's subscription under parent.subscription_details.
+function invoiceSub(inv) {
+  const d = (inv.parent && inv.parent.subscription_details) || inv.subscription_details || {};
+  return { id: idOf(d.subscription || inv.subscription), metadata: d.metadata || {} };
+}
+
+// ...and a subscription's period end on its items.
+function periodEnd(sub) {
+  const item = sub.items && sub.items.data && sub.items.data[0];
+  return Number((item && item.current_period_end) || sub.current_period_end || 0);
+}
+
+function subEvent(event) {
+  if (!event || !event.data || !event.data.object) return null;
+  const o = event.data.object;
+  const base = { livemode: event.livemode === true, eventRef: clip(event.id, 120), at: new Date((Number(event.created) || Date.now() / 1000) * 1000).toISOString() };
+  if (event.type === "checkout.session.completed") {
+    if (o.mode !== "subscription" || (o.metadata || {}).offer !== MONTHLY_OFFER) return null;
+    const cd = o.customer_details || {};
+    const ci = o.collected_information || {};
+    return Object.assign(base, {
+      kind: "subscribed",
+      subscriptionRef: idOf(o.subscription), customerRef: idOf(o.customer), processorRef: clip(o.id, 200),
+      email: clip(cd.email, 254), name: clip(cd.name, 120), business: clip(ci.business_name || cd.business_name, 120),
+      domain: clip(fieldValue(o.custom_fields, "domain"), 253), provider: clip(fieldValue(o.custom_fields, "provider"), 20),
+      sendTo: clip(fieldValue(o.custom_fields, "sendto"), 254),
+      amount: Math.round(Number(o.amount_total) || 0) / 100, currency: clip(o.currency, 10),
+    });
+  }
+  if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
+    const s = invoiceSub(o);
+    if (!s.id || s.metadata.offer !== MONTHLY_OFFER) return null;
+    const line = o.lines && o.lines.data && o.lines.data[0];
+    return Object.assign(base, {
+      kind: event.type === "invoice.paid" ? "sub_paid" : "sub_failed",
+      subscriptionRef: s.id, customerRef: idOf(o.customer), processorRef: clip(o.id, 200),
+      amount: Math.round(Number(event.type === "invoice.paid" ? o.amount_paid : o.amount_due) || 0) / 100, currency: clip(o.currency, 10),
+      paidThrough: isoDay(line && line.period && line.period.end), attempt: Number(o.attempt_count) || 0,
+      nextAttempt: isoDay(o.next_payment_attempt), reason: clip(o.billing_reason, 40),
+    });
+  }
+  if (event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
+    if ((o.metadata || {}).offer !== MONTHLY_OFFER) return null;
+    const cx = o.cancellation_details || {};
+    return Object.assign(base, {
+      kind: event.type === "customer.subscription.deleted" ? "sub_cancelled" : "sub_status",
+      subscriptionRef: idOf(o.id), customerRef: idOf(o.customer), processorRef: clip(event.id, 200),
+      status: clip(o.status, 30), cancelAtPeriodEnd: o.cancel_at_period_end === true || Number(o.cancel_at) > 0,
+      paidThrough: isoDay(periodEnd(o)), endsOn: isoDay(o.cancel_at || o.ended_at),
+      feedback: clip(cx.feedback, 40), comment: clip(cx.comment, 500),
+    });
+  }
+  return null;
+}
+
+function manage(request, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const dest = new URL(PORTAL_LOGIN);
+  const e = String(url.searchParams.get("e") || "").trim();
+  if (validPayEmail(e)) dest.searchParams.set("prefilled_email", e);
+  return new Response(null, { status: 302, headers: Object.assign({}, COMMON_HEADERS, { Location: dest.toString() }) });
+}
+
 async function stripeWebhook(request, env) {
   const plain = (text, status) => new Response(text, { status, headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" } });
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
@@ -876,14 +966,17 @@ async function stripeWebhook(request, env) {
   try { event = JSON.parse(body); } catch { return plain("Bad body", 400); }
   if (sandbox && (!event || event.livemode !== false)) return plain("Bad signature", 400);
   const paid = paidEvent(event);
-  if (!paid) return plain("Ignored", 200);
-  if (!paid.processorRef) return plain("Bad body", 400);
+  const sub = paid ? null : subEvent(event);
+  if (!paid && !sub) return plain("Ignored", 200);
+  if (paid && !paid.processorRef) return plain("Bad body", 400);
+  if (sub && !sub.subscriptionRef) return plain("Bad body", 400);
+  const payload = paid ? { secret: env.T114_SECRET, action: "payment", ...paid } : { secret: env.T114_SECRET, action: "subscription", ...sub };
   let res;
   try {
     const r = await fetch(T114_EXEC, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ secret: env.T114_SECRET, action: "payment", ...paid }),
+      body: JSON.stringify(payload),
       redirect: "follow",
       signal: AbortSignal.timeout(WEBHOOK_SCRIPT_TIMEOUT_MS),
     });
