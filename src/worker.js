@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/* and /stripe/webhook (see run_worker_first in wrangler.jsonc).
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook and /checks/test (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
 // page, stuck reasons, hand it off, not mine, stop the emails, the read-only
@@ -26,6 +26,9 @@
 // an event signed with it must be a test-mode event, and Payments.gs lets test events touch JWC-TEST rows only.
 // Invoice numbers are trimmed and uppercased, so "jwc-2026-002 " still finds JWC-2026-002.
 //
+// /checks/test?d=<domain>: runs the monthly check engine (src/checks.js, T127) for a short allowlist of test
+// domains and answers JSON, so the engine can be tried live. Client checks will run server to server only.
+//
 // /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
 // from the connection, rounded to about 7 miles) so the site can work out local
 // sunrise and sunset for its day and night look (T087, D050). Nothing is stored
@@ -35,6 +38,8 @@
 // then send a temporary redirect to it. If the app is down, slow, or not
 // showing the walkthrough, serve /sample.pdf instead and count that.
 // Counts are anonymous daily totals in Workers KV: no IP address, no identifier.
+
+import { runChecks, cleanDomain } from "./checks.js";
 
 const APP_ORIGIN = "https://sample-client-walkthrough-657c097e.base44.app";
 const MARKER = "wc-sample-walkthrough";
@@ -68,6 +73,9 @@ export default {
     }
     if (url.pathname === "/stripe/webhook") {
       return stripeWebhook(request, env);
+    }
+    if (url.pathname === "/checks/test") {
+      return checksTest(request, url);
     }
     return env.ASSETS.fetch(request);
   },
@@ -885,4 +893,19 @@ async function stripeWebhook(request, env) {
   }
   if (!res || res.ok !== true) return plain("Try again", 500);
   return plain("Logged", 200);
+}
+
+// ---------- Monthly check engine test route (T127) ----------
+
+const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);
+
+async function checksTest(request, url) {
+  if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const d = cleanDomain(url.searchParams.get("d"));
+  if (!CHECK_TEST_DOMAINS.has(d)) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  const result = await runChecks({ domain: d });
+  return new Response(JSON.stringify(result, null, 2), {
+    status: 200,
+    headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }),
+  });
 }
