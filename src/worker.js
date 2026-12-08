@@ -871,7 +871,15 @@ function paidEvent(event) {
 const MONTHLY_OFFER = "monthly_check";
 const PORTAL_LOGIN = "https://billing.stripe.com/p/login/8x24gBb3jgZWgyegCc1VK00";
 
-const isoDay = (sec) => (Number(sec) > 0 ? new Date(Number(sec) * 1000).toISOString().slice(0, 10) : "");
+// Stripe sends times in UTC; the records sheet keeps Central dates, so an evening sign-up or cancel lands on
+// the day it happened in Arkansas, not the next UTC day.
+const CENTRAL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" });
+function isoDay(sec) {
+  if (!(Number(sec) > 0)) return "";
+  const p = {};
+  for (const part of CENTRAL_DAY.formatToParts(new Date(Number(sec) * 1000))) p[part.type] = part.value;
+  return p.year + "-" + p.month + "-" + p.day;
+}
 const idOf = (v) => String(v && typeof v === "object" ? v.id || "" : v || "");
 const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
 
