@@ -1,14 +1,17 @@
 // Monthly Tech Checkup engine (T127, D072, D110, D111, D113). Checks one client's domain, email security and
 // website, using only public lookups, and reports what needs attention against Jared's thresholds:
 //   - domain: registration expires in 14 days or less, or the registry shows it lapsed (redemption or pending
-//     delete), or the domain is not locked against transfers. 15 to 59 days left is only a notice
-//     (DOMAIN_RENEWS_SOON), because the public record cannot show auto-renew (D113 item 2).
+//     delete) or on hold (client or server hold, often an unpaid renewal), or the domain is not locked against
+//     transfers (only for TLDs that use the lock). 15 to 59 days left is only a notice (DOMAIN_RENEWS_SOON), because
+//     the public record cannot show auto-renew (D113 item 2).
 //   - email: SPF or DMARC missing (or more than one SPF record); DKIM missing when the provider is known. A domain
 //     that receives no email gets notices instead of problems (D113 item 3). Other or Not sure at sign-up falls
-//     back to the mail-record lookup; if the provider is still unknown, DKIM_SELECTOR_NEEDED (D113 item 4).
+//     back to the mail-record lookup; if the provider is still unknown, DKIM_SELECTOR_NEEDED (D113 item 4). When the
+//     mail records clearly name the other big provider, they win (PROVIDER_MISMATCH tells Jared).
 //   - website: down (layer 3 confirms with a second check an hour later), security certificate invalid,
-//     or the newest certificate expires within 10 days (D113 item 1: 64-day certificates renew with about
-//     3 weeks left, so a 30-day warning would flag almost every site)
+//     or the newest certificate expires in 10 days or less (D113 item 1: 64-day certificates renew with about
+//     3 weeks left, so a 30-day warning would flag almost every site). A bare domain that fails is tried again at
+//     www before anything is reported. Short-lived certificates (under 20 days) never warn: they renew constantly.
 // A lookup that fails is reported as "unknown", never as a problem, so a bad day at a lookup service
 // cannot send a client a false alarm. Problems need action; notices are calm lines in the email.
 //
@@ -22,9 +25,12 @@
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
 // from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
 
-export const C_DOMAIN_DAYS = 15;          // fewer days left than this is a problem
+export const C_DOMAIN_DAYS = 15;          // fewer days left than this (14 or less) is a problem
 export const C_DOMAIN_NOTICE_DAYS = 60;   // fewer than this (but not a problem) is a notice
-export const C_CERT_DAYS = 10;
+export const C_CERT_DAYS = 10;            // this many days left or fewer is a problem
+const C_SHORT_CERT_DAYS = 20;             // certificates valid for less than this renew constantly: no warning
+// TLDs whose registries use the transfer lock: every generic TLD (three letters or more) and these country codes.
+const C_LOCK_CC = new Set(["us", "co", "io", "ai", "me", "tv", "cc", "ws", "bz"]);
 const C_TIMEOUT_MS = 10000;
 const C_RDAP = {
   com: "https://rdap.verisign.com/com/v1/domain/",
@@ -121,18 +127,23 @@ export async function checkDomain(domain, fetcher, now) {
   if (!r.data) return { status: "unknown", reason: r.notFound ? "not found" : r.error };
   const ev = (r.data.events || []).find((e) => /expir/i.test(String(e.eventAction || "")));
   const status = (r.data.status || []).map((s) => String(s).toLowerCase());
-  // A registry that publishes no status at all says nothing about the lock: unknown, not a problem.
-  const locked = status.length ? status.some((s) => s.includes("transfer prohibited")) : null;
+  // A registry that publishes no status, or a TLD that has no transfer lock, says nothing about the lock: unknown.
+  const lockable = tld.length >= 3 || C_LOCK_CC.has(tld);
+  const prohibited = status.some((s) => s.includes("transfer prohibited"));
+  const locked = prohibited ? true : status.length && lockable ? false : null;
   const expires = ev ? dayOf(ev.eventDate) : "";
   const left = ev ? daysLeft(ev.eventDate, now) : null;
   // Redemption or pending delete: the registration lapsed and the domain is about to be lost.
   const lapsed = status.some((s) => s.includes("redemption") || s.includes("pending delete"));
+  // Client or server hold: the registrar or registry stopped the domain (unpaid renewal, unconfirmed email).
+  const onHold = status.some((s) => /(client|server) ?hold/.test(s));
   const problems = [], notices = [];
   if (lapsed) problems.push("DOMAIN_LAPSED");
+  else if (onHold) problems.push("DOMAIN_ON_HOLD");
   else if (left !== null && left < C_DOMAIN_DAYS) problems.push("DOMAIN_EXPIRING");
   else if (left !== null && left < C_DOMAIN_NOTICE_DAYS) notices.push("DOMAIN_RENEWS_SOON");
   if (locked === false) problems.push("DOMAIN_UNLOCKED");
-  return { status: problems.length ? "fix" : expires || lapsed ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices };
+  return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices };
 }
 
 // ---------- email ----------
@@ -175,6 +186,8 @@ export async function checkEmail(domain, fetcher, opts) {
   else {
     const spf = spfQ.records.filter((t) => /^v=spf1(\s|$)/i.test(t));
     out.spf = spf.length === 1 ? "ok" : spf.length === 0 ? "missing" : "multiple";
+    // An SPF record that names any sender (include, a, mx, ip4, ip6, exists, redirect) means mail is sent for the domain.
+    if (spf.length === 1) out.spfSends = spf[0].split(/\s+/).slice(1).some((m) => !/^[-~?+]?all$/i.test(m) && m !== "");
     if (out.spf === "missing") out.problems.push("SPF_MISSING");
     if (out.spf === "multiple") out.problems.push("SPF_MULTIPLE");
   }
@@ -196,7 +209,8 @@ export async function checkEmail(domain, fetcher, opts) {
     out.dkim = "skipped";
     const weak = out.problems.length > 0;
     out.problems = [];
-    if (weak) out.notices.push("NO_EMAIL_UNPROTECTED");
+    // The welcome email names only the missing record; a domain that sends mail through a service is left to Jared.
+    if (weak) out.notices.push(out.spf === "multiple" || out.spfSends ? "NO_EMAIL_SENDER" : "NO_EMAIL_UNPROTECTED");
     out.status = out.spf === "unknown" || out.dmarc === "unknown" ? "unknown" : "notused";
     return out;
   }
@@ -205,8 +219,13 @@ export async function checkEmail(domain, fetcher, opts) {
   // The provider comes from the sign-up record when it names Google or Microsoft (D111 item 6). Other, Not sure
   // or nothing falls back to the mail-record lookup (D113 item 4).
   const recorded = C_DKIM_SELECTORS[opts.provider] ? opts.provider : "";
-  out.provider = recorded || detected || "unknown";
-  const selectors = opts.dkimSelector ? [opts.dkimSelector] : C_DKIM_SELECTORS[out.provider] || [];
+  const known = C_DKIM_SELECTORS[detected] ? detected : "";
+  if (recorded && known && recorded !== known) out.notices.push("PROVIDER_MISMATCH");   // the mail records win
+  out.provider = known || recorded || detected || "unknown";
+  if (recorded && known && recorded !== known) out.recordedProvider = recorded;
+  // A recorded provider the mail records don't confirm (a filtering service in front, say): try both big providers.
+  let selectors = opts.dkimSelector ? [opts.dkimSelector] : C_DKIM_SELECTORS[out.provider] || [];
+  if (!opts.dkimSelector && recorded && !known) selectors = selectors.concat(...Object.keys(C_DKIM_SELECTORS).filter((k) => k !== recorded).map((k) => C_DKIM_SELECTORS[k]));
   if (!selectors.length) {
     out.dkim = "skipped";
     if (out.mail) out.notices.push("DKIM_SELECTOR_NEEDED");
@@ -233,16 +252,16 @@ function covers(names, host) {
 }
 
 export async function certExpiry(host, fetcher, now) {
-  const r = await getJson(fetcher, "https://api.certspotter.com/v1/issuances?domain=" + encodeURIComponent(host) + "&expand=dns_names");
+  const r = await getJson(fetcher, "https://api.certspotter.com/v1/issuances?domain=" + encodeURIComponent(host) + "&match_wildcards=true&expand=dns_names");
   if (!Array.isArray(r.data)) return { error: r.error || "no data" };
-  let best = null;
+  let best = null, bestFrom = null;
   for (const c of r.data) {
     if (c.revoked || !covers(c.dns_names || [], host)) continue;
     const from = Date.parse(c.not_before), to = Date.parse(c.not_after);
     if (isNaN(from) || isNaN(to) || from > now || to <= now) continue;
-    if (!best || to > best) best = to;
+    if (!best || to > best) { best = to; bestFrom = from; }
   }
-  return best ? { expires: new Date(best).toISOString() } : { none: true };
+  return best ? { expires: new Date(best).toISOString(), shortLived: best - bestFrom < C_SHORT_CERT_DAYS * 86400000 } : { none: true };
 }
 
 export async function checkWebsite(domain, fetcher, now, opts) {
@@ -275,7 +294,7 @@ export async function checkWebsite(domain, fetcher, now, opts) {
     if (c.expires) {
       out.certExpires = dayOf(c.expires);
       out.certDaysLeft = daysLeft(c.expires, now);
-      if (out.certDaysLeft < C_CERT_DAYS && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
+      if (out.certDaysLeft <= C_CERT_DAYS && !c.shortLived && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
     } else out.certExpires = "";   // unknown: the email then says only that the secure connection works
   }
 
@@ -304,11 +323,19 @@ export async function runChecks(sub, fetcher, nowMs) {
   const website = String(sub.website || "").trim() || entry.website;
   const platform = entry.flag === "social" || entry.flag === "builder";
   const na = { status: "na", problems: [], notices: [] };
-  const [d, e, w] = await Promise.all([
+  let [d, e, w] = await Promise.all([
     platform ? na : checkDomain(domain, f, now),
     platform ? na : checkEmail(domain, f, sub),
     checkWebsite(domain, f, now, Object.assign({}, sub, { website })),
   ]);
+  // A bare domain that doesn't load or shows a certificate error is tried at www before anything is reported:
+  // many sites only answer there (registrar forwarding without HTTPS on the bare name).
+  let site = website;
+  const bad = (x) => (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
+  if (!platform && !sub.website && site === domain && bad(w)) {
+    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain }));
+    if (!bad(w2)) { w = w2; site = "www." + domain; }
+  }
   const items = { domain: d, email: e, website: w };
   const problems = [], notices = [];
   for (const k of Object.keys(items)) {
@@ -316,5 +343,5 @@ export async function runChecks(sub, fetcher, nowMs) {
     for (const code of items[k].notices || []) notices.push({ item: k, code });
   }
   const unknown = Object.keys(items).filter((k) => items[k].status === "unknown");
-  return { domain, website, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
+  return { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
 }
