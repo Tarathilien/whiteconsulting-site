@@ -251,8 +251,20 @@ function covers(names, host) {
   });
 }
 
-export async function certExpiry(host, fetcher, now) {
-  const r = await getJson(fetcher, "https://api.certspotter.com/v1/issuances?domain=" + encodeURIComponent(host) + "&match_wildcards=true&expand=dns_names");
+// key: the Cert Spotter account key (Worker secret CERTSPOTTER_KEY), sent as a Bearer token. Keyless queries are for
+// personal or evaluation use and get a small hourly allowance, so the client checks use the key (D114 item 1). A key that
+// Cert Spotter refuses is reported as keyRejected and the query is tried once without it.
+export async function certExpiry(host, fetcher, now, key) {
+  const url = "https://api.certspotter.com/v1/issuances?domain=" + encodeURIComponent(host) + "&match_wildcards=true&expand=dns_names";
+  let r = await getJson(fetcher, url, key ? { authorization: "Bearer " + key } : null);
+  let keyRejected = false;
+  if (key && /^http 40[13]$/.test(r.error || "")) { keyRejected = true; r = await getJson(fetcher, url); }
+  const out = certPick(r, host, now);
+  if (keyRejected) out.keyRejected = true;
+  return out;
+}
+
+function certPick(r, host, now) {
   if (!Array.isArray(r.data)) return { error: r.error || "no data" };
   let best = null, bestFrom = null;
   for (const c of r.data) {
@@ -290,7 +302,8 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   if (out.up === false) out.problems.push("SITE_DOWN");
 
   if (/^https:/i.test(url)) {
-    const c = await certExpiry(host, fetcher, now);
+    const c = await certExpiry(host, fetcher, now, opts.certKey);
+    if (c.keyRejected) out.certKey = "rejected";
     if (c.expires) {
       out.certExpires = dayOf(c.expires);
       out.certDaysLeft = daysLeft(c.expires, now);
@@ -312,8 +325,9 @@ export async function checkWebsite(domain, fetcher, now, opts) {
  * has not confirmed, or { error } when nothing usable was typed.
  * A confirmed social or builder page has only the website checked: its domain and email belong to the platform.
  */
-export async function runChecks(sub, fetcher, nowMs) {
+export async function runChecks(sub, fetcher, nowMs, opts) {
   sub = sub || {};
+  const certKey = String((opts && opts.certKey) || "");
   const now = nowMs || Date.now();
   const f = fetcher || ((u, o) => fetch(u, o));
   const entry = cleanEntry(sub.domain);
@@ -326,14 +340,14 @@ export async function runChecks(sub, fetcher, nowMs) {
   let [d, e, w] = await Promise.all([
     platform ? na : checkDomain(domain, f, now),
     platform ? na : checkEmail(domain, f, sub),
-    checkWebsite(domain, f, now, Object.assign({}, sub, { website })),
+    checkWebsite(domain, f, now, Object.assign({}, sub, { website, certKey })),
   ]);
   // A bare domain that doesn't load or shows a certificate error is tried at www before anything is reported:
   // many sites only answer there (registrar forwarding without HTTPS on the bare name).
   let site = website;
   const bad = (x) => (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
   if (!platform && !sub.website && site === domain && bad(w)) {
-    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain }));
+    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain, certKey }));
     if (!bad(w2)) { w = w2; site = "www." + domain; }
   }
   const items = { domain: d, email: e, website: w };
