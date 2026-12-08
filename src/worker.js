@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run and /manage
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /manage and /restart
 // (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
@@ -35,6 +35,14 @@
 //
 // /manage: the "manage or cancel" link in every monthly email. Sends the client to Stripe's customer portal
 // login page (Stripe emails them a one-time code), so the link stays the same if the processor changes.
+//
+// /restart?s=<subscription>&m=<l|t>&d=<domain>&k=<signature>: the "Restart my checkup" link in the paused email
+// (T127, D128). The T114 script signs the link with env.T114_SECRET, so only a link it made opens the page. Opening
+// the page only reads the subscription; the button (a form POST) sets the subscription to keep the card it is paid
+// with, finalizes the newest bill, marks older unpaid bills uncollectible (months missed while paused are not
+// charged) and sends the subscriber to Stripe's payment page for that bill. Paying it restarts the subscription,
+// and the webhook above records it. It calls Stripe with a restricted key: env.STRIPE_RESTART_KEY (live) or
+// env.STRIPE_RESTART_KEY_TEST (sandbox, for links the script makes for test rows).
 //
 // /checks/test?d=<domain>: runs the monthly check engine (src/checks.js, T127) for a short allowlist of test
 // domains and answers JSON, so the engine can be tried live.
@@ -98,6 +106,9 @@ export default {
     }
     if (url.pathname === "/manage") {
       return manage(request, url);
+    }
+    if (url.pathname === "/restart") {
+      return restart(request, env, url);
     }
     return env.ASSETS.fetch(request);
   },
@@ -1004,6 +1015,109 @@ async function stripeWebhook(request, env) {
   }
   if (!res || res.ok !== true) return plain("Try again", 500);
   return plain("Logged", 200);
+}
+
+// ---------- Restart a paused Monthly Tech Checkup (T127, D128) ----------
+
+const STRIPE_API = "https://api.stripe.com/v1";
+const RESTART_TIMEOUT_MS = 8000;
+const RESTART_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}$/;   // the Domain cell as the records sheet keeps it (cleaned, lowercase)
+
+async function hmacHex(secret, text) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(String(secret)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The link's fields, or null when they are malformed or not signed by the T114 script. */
+async function restartLink(params, env) {
+  const s = String(params.get("s") || ""), m = String(params.get("m") || ""), d = String(params.get("d") || ""), k = String(params.get("k") || "");
+  if (!/^sub_[A-Za-z0-9_]{6,200}$/.test(s) || (m !== "l" && m !== "t") || !RESTART_DOMAIN_RE.test(d) || d.length > 253 || !/^[0-9a-f]{32}$/.test(k)) return null;
+  if (!env.T114_SECRET) return null;
+  const want = (await hmacHex(env.T114_SECRET, `restart|${s}|${m}|${d}`)).slice(0, 32);
+  return (await sameSecret(k, want)) ? { s, m, d, k } : null;
+}
+
+async function stripeCall(key, method, path, form) {
+  const init = { method, headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(RESTART_TIMEOUT_MS) };
+  if (form) {
+    init.headers["Content-Type"] = "application/x-www-form-urlencoded";
+    init.body = new URLSearchParams(form).toString();
+  }
+  const r = await fetch(STRIPE_API + path, init);
+  let j = null;
+  try { j = await r.json(); } catch { j = null; }
+  if (!r.ok || !j || j.error) throw Object.assign(new Error(`stripe ${method} ${path.split("?")[0]} ${r.status}`), { status: r.status });
+  return j;
+}
+
+function restartPage(title, inner, status = 200) {
+  return htmlResponse(planShell(title, `<div class="label">Monthly Tech Checkup</div>${inner}`), status);
+}
+const restartEnded = () => restartPage("This link no longer works",
+  `<h1>This link no longer works</h1><p style="margin-top:16px">This checkup has ended or the link is incomplete, so there's nothing to pay.</p>`, 404);
+const restartRunning = (link) => restartPage("Your checkup is running",
+  `<h1>Your checkup is running</h1><p class="meta">${esc(link.d)}</p>` +
+  `<p style="margin-top:16px">There's nothing to pay. Your next checkup arrives the first Tuesday of the month.</p>` +
+  `<p><a class="link" href="/manage">Manage or cancel your checkup</a></p>`);
+const restartTrouble = () => restartPage("Please try again",
+  `<h1>Please try again in a few minutes</h1><p style="margin-top:16px">Something went wrong on my end, and nothing was charged. Please try this link again in a few minutes.</p>`, 503);
+
+async function restart(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "POST") {
+    return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  }
+  let params = url.searchParams;
+  if (request.method === "POST") {
+    const text = await request.text();
+    if (text.length > 2000) return restartEnded();
+    params = new URLSearchParams(text);
+  }
+  const link = await restartLink(params, env);
+  if (!link) return restartEnded();
+  const key = link.m === "t" ? env.STRIPE_RESTART_KEY_TEST : env.STRIPE_RESTART_KEY;
+  if (!key) return restartTrouble();
+  const sid = encodeURIComponent(link.s);
+  try {
+    const sub = await stripeCall(key, "GET", `/subscriptions/${sid}`);
+    if ((sub.metadata || {}).offer !== MONTHLY_OFFER || sub.livemode !== (link.m === "l")) return restartEnded();
+    if (sub.status === "active" || sub.status === "trialing") return restartRunning(link);
+    if (sub.status !== "unpaid" && sub.status !== "past_due") return restartEnded();
+
+    if (request.method !== "POST") {
+      const hidden = ["s", "m", "d", "k"].map((f) => `<input type="hidden" name="${f}" value="${esc(link[f])}">`).join("");
+      return restartPage("Restart your checkup",
+        `<h1>Restart your checkup</h1><p class="meta">${esc(link.d)}</p>` +
+        `<p style="margin-top:16px">Your checkup is paused because this month's $20 wasn't collected. While it's paused, I'm not checking your website.</p>` +
+        `<p>To restart, pay this month's $20. The months it was paused are not charged.</p>` +
+        `<form method="post" action="/restart">${hidden}<button class="save" type="submit">Click here to restart</button></form>` +
+        `<p class="hint">You'll pay on Stripe's secure page. Your checkups start again as soon as the payment goes through.</p>`);
+    }
+
+    // The button. Bills still owed, newest first.
+    const list = await stripeCall(key, "GET", `/invoices?subscription=${sid}&limit=24`);
+    const owed = (list.data || []).filter((i) => i.status === "draft" || i.status === "open").sort((a, b) => (b.created || 0) - (a.created || 0));
+    if (!owed.length) return restartTrouble();
+    // The card they pay with becomes the subscription's card, so next month's charge uses it.
+    if (((sub.payment_settings || {}).save_default_payment_method) !== "on_subscription") {
+      await stripeCall(key, "POST", `/subscriptions/${sid}`, { "payment_settings[save_default_payment_method]": "on_subscription" });
+    }
+    let newest = owed[0];
+    if (newest.status === "draft") newest = await stripeCall(key, "POST", `/invoices/${encodeURIComponent(newest.id)}/finalize`, { auto_advance: "false" });
+    // Months missed while paused are forgiven (D128): no checks ran.
+    for (const old of owed.slice(1)) {
+      const id = encodeURIComponent(old.id);
+      if (old.status === "draft") await stripeCall(key, "POST", `/invoices/${id}/finalize`, { auto_advance: "false" });
+      await stripeCall(key, "POST", `/invoices/${id}/mark_uncollectible`, {});
+    }
+    const pay = String(newest.hosted_invoice_url || "");
+    if (!/^https:\/\/invoice\.stripe\.com\//.test(pay)) return restartTrouble();
+    return new Response(null, { status: 303, headers: Object.assign({}, COMMON_HEADERS, { Location: pay }) });
+  } catch (e) {
+    // A subscription Stripe doesn't know (deleted, or a sandbox that was reset) has ended; anything else may pass.
+    return e && e.status === 404 && /\/subscriptions\//.test(String(e.message)) ? restartEnded() : restartTrouble();
+  }
 }
 
 // ---------- Monthly check engine routes (T127) ----------
