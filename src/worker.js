@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /manage and /restart
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /checks/links, /manage and /restart
 // (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
@@ -64,6 +64,7 @@
 // Counts are anonymous daily totals in Workers KV: no IP address, no identifier.
 
 import { runChecks, cleanDomain } from "./checks.js";
+import { brokenLinks } from "./profile.js";
 
 const APP_ORIGIN = "https://sample-client-walkthrough-657c097e.base44.app";
 const MARKER = "wc-sample-walkthrough";
@@ -103,6 +104,9 @@ export default {
     }
     if (url.pathname === "/checks/run") {
       return checksRun(request, env);
+    }
+    if (url.pathname === "/checks/links") {
+      return checksLinks(request, env);
     }
     if (url.pathname === "/manage") {
       return manage(request, url);
@@ -1151,8 +1155,31 @@ async function checksRun(request, env) {
     dkimSelector: /^[A-Za-z0-9._-]{1,63}$/.test(String(body.dkimSelector || "")) ? String(body.dkimSelector) : "",
     confirmed: body.confirmed === true,
   };
-  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY });
+  // profile: true asks for the T176 profile lines (welcome and monthly runs only, to keep daily runs light).
+  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true });
   return jsonOut(result, 200);
+}
+
+// /checks/links (POST, server to server, T176): the T114 script sends { secret, links: [up to 15 same-site page links
+// from the profile] } once a month and gets back { checked, broken }. Only a 404 or 410 counts as broken. Its own
+// route keeps these fetches out of the run call's subrequest budget.
+async function checksLinks(request, env) {
+  const jsonOut = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  if (!env.T114_SECRET) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  const text = await request.text();
+  if (text.length > MAX_CHECK_BODY * 8) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || typeof body !== "object" || !(await sameSecret(body.secret || "", env.T114_SECRET))) {
+    return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  }
+  const links = (Array.isArray(body.links) ? body.links : []).map((u) => String(u).slice(0, 500)).filter((u) => /^https?:\/\/[^\s]+$/i.test(u)).slice(0, 15);
+  // Every link must be on one site: the first link's host, with or without www.
+  const bare = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+  const host = links.length ? bare(links[0]) : "";
+  const same = links.filter((u) => host && bare(u) === host);
+  return jsonOut(await brokenLinks(same), 200);
 }
 
 const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);

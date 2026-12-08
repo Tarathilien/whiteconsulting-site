@@ -1,0 +1,357 @@
+// Monthly Tech Checkup profile (T176, D132): the calm lines under "More from this month's checks".
+// Nothing here is a problem or an alert. It answers, from public sources only:
+//   - where the organization's tech lives: who the domain is registered with, who runs its DNS, who handles its email,
+//     and what the website is built on (the T114 script compares this month with last month for the change watch);
+//   - whether a WordPress site runs an old version (two or more major releases behind WordPress's own current version);
+//   - home page basics: hidden from Google, the plain http address not forwarding to https, an old copyright year,
+//     no privacy policy link, whether AI companies' crawlers are allowed, and up to 15 same-site links for /checks/links;
+//   - SPF set to allow any sender (+all), or needing more than 10 DNS lookups (receivers then ignore it).
+// Each lookup that fails gives null ("couldn't confirm"), never a finding, the same rule as checks.js.
+// Subrequests: the page, the http address, robots.txt, at most one NS lookup, at most 10 SPF lookups, and for
+// WordPress at most the feed and WordPress's version service: about 16 worst case, on top of checks.js's 10 to 14,
+// so one call stays under the free plan's 50.
+
+const P_TIMEOUT_MS = 10000;
+const P_MAX_BODY = 262144;          // read at most 256 KB of the home page
+const P_MAX_LINKS = 15;
+const P_SPF_LOOKUP_LIMIT = 10;      // RFC 7208: more than 10 DNS-querying terms makes SPF fail (permerror)
+const P_UA = "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)";
+export const P_AI_AGENTS = ["gptbot", "claudebot", "anthropic-ai", "ccbot", "google-extended", "perplexitybot", "bytespider", "applebot-extended"];
+
+const DNS_HOSTS = [
+  [/\.ns\.cloudflare\.com$/, "Cloudflare"], [/\.domaincontrol\.com$/, "GoDaddy"], [/\.registrar-servers\.com$/, "Namecheap"],
+  [/\.googledomains\.com$/, "Google Domains"], [/squarespacedns\.com$|\.squarespace\.com$/, "Squarespace"],
+  [/\.awsdns-\d+\./, "Amazon Route 53"], [/\.azure-dns\./, "Microsoft Azure"], [/\.wixdns\.net$/, "Wix"],
+  [/\.nsone\.net$/, "NS1"], [/\.dnsimple\.com$/, "DNSimple"], [/\.bluehost\.com$/, "Bluehost"], [/\.hostgator\.com$/, "HostGator"],
+  [/\.siteground\.net$/, "SiteGround"], [/\.dreamhost\.com$/, "DreamHost"], [/\.name-services\.com$/, "Enom"],
+  [/\.worldnic\.com$|\.networksolutions\.com$/, "Network Solutions"], [/\.ui-dns\.(com|org|biz|de)$|\.ionos\./, "IONOS"],
+  [/\.hover\.com$/, "Hover"], [/\.digitalocean\.com$/, "DigitalOcean"], [/\.vercel-dns\.com$/, "Vercel"],
+  [/\.dnsmadeeasy\.com$/, "DNS Made Easy"], [/\.hostinger\.com$|\.dns-parking\.com$/, "Hostinger"], [/\.inmotionhosting\.com$/, "InMotion Hosting"],
+  [/\.a2hosting\.com$/, "A2 Hosting"], [/\.squarespace-dns\.com$/, "Squarespace"], [/\.porkbun\.com$/, "Porkbun"],
+];
+const MAIL_HOSTS = [
+  [/(^|\.)(google\.com|googlemail\.com)$/, "Google Workspace"], [/mail\.protection\.outlook\.com$/, "Microsoft 365"],
+  [/\.zoho\.(com|eu|in)$/, "Zoho Mail"], [/\.protonmail\.ch$/, "Proton Mail"], [/\.secureserver\.net$/, "GoDaddy email"],
+  [/\.privateemail\.com$/, "Namecheap email"], [/\.mimecast\.com$/, "Mimecast"], [/\.pphosted\.com$/, "Proofpoint"],
+  [/\.barracudanetworks\.com$/, "Barracuda"], [/\.messagingengine\.com$/, "Fastmail"], [/\.icloud\.com$/, "iCloud Mail"],
+  [/\.yahoodns\.net$/, "Yahoo Mail"], [/\.ionos\.(com|de)$|\.1and1\./, "IONOS email"], [/\.hostedemail\.com$/, "Tucows email"],
+];
+// Hosted builders keep their own software updated: the software line says so instead of naming a version.
+const BUILDERS = new Set(["Wix", "Squarespace", "Shopify", "Webflow", "GoDaddy Website Builder", "Weebly", "Duda", "Google Sites"]);
+
+function hostOnly(h) { return String(h || "").toLowerCase().replace(/\.$/, ""); }
+
+export function nameFrom(table, hosts) {
+  for (const h of (hosts || []).map(hostOnly)) {
+    for (const [re, name] of table) if (re.test(h)) return name;
+  }
+  return null;
+}
+
+/** The registrar's name from an RDAP reply: the entity with the registrar role, its vCard "fn". */
+export function registrarFromRdap(rdap) {
+  const ents = (rdap && rdap.entities) || [];
+  for (const e of ents) {
+    if (!(e.roles || []).map((r) => String(r).toLowerCase()).includes("registrar")) continue;
+    const card = (e.vcardArray && e.vcardArray[1]) || [];
+    const fn = card.find((x) => Array.isArray(x) && x[0] === "fn");
+    if (fn && fn[3]) return cleanRegistrar(String(fn[3]));
+    if (e.handle) return null;
+  }
+  return null;
+}
+
+// Registrars publish legal names ("GoDaddy.com, LLC"); the email shows the familiar one.
+function cleanRegistrar(n) {
+  const known = [[/godaddy/i, "GoDaddy"], [/namecheap/i, "Namecheap"], [/squarespace/i, "Squarespace"], [/google/i, "Google"],
+    [/network solutions/i, "Network Solutions"], [/tucows/i, "Tucows"], [/enom/i, "Enom"], [/cloudflare/i, "Cloudflare"],
+    [/wix/i, "Wix"], [/ionos|1&1/i, "IONOS"], [/hostinger/i, "Hostinger"], [/porkbun/i, "Porkbun"], [/name\.com/i, "Name.com"],
+    [/dynadot/i, "Dynadot"], [/hover/i, "Hover"], [/register\.com/i, "Register.com"], [/amazon/i, "Amazon"], [/bluehost|fastdomain/i, "Bluehost"]];
+  for (const [re, name] of known) if (re.test(n)) return name;
+  return n.replace(/,?\s*(llc|inc\.?|ltd\.?|corp\.?|corporation|limited)\.?$/i, "").trim() || null;
+}
+
+export function nameserversFromRdap(rdap) {
+  return ((rdap && rdap.nameservers) || []).map((n) => hostOnly(n.ldhName || n.unicodeName)).filter(Boolean);
+}
+
+/** What the website is built on, from the response headers and the page itself. */
+export function platformFrom(headers, html) {
+  const h = (k) => String((headers && headers[k]) || "").toLowerCase();
+  const gen = generator(html).toLowerCase();
+  const has = (s) => html.includes(s);
+  if (gen.includes("wordpress") || has("/wp-content/") || has("/wp-includes/")) return "WordPress";
+  if (h("x-wix-request-id") || gen.includes("wix.com") || has("static.wixstatic.com")) return "Wix";
+  if (has("static1.squarespace.com") || has("squarespace-cdn.com") || gen.includes("squarespace")) return "Squarespace";
+  if (h("x-shopify-stage") || h("x-shopid") || has("cdn.shopify.com")) return "Shopify";
+  if (has("data-wf-site") || gen.includes("webflow")) return "Webflow";
+  if (gen.includes("go daddy") || gen.includes("godaddy") || has("img1.wsimg.com")) return "GoDaddy Website Builder";
+  if (has("editmysite.com") || gen.includes("weebly")) return "Weebly";
+  if (has("multiscreensite.com") || has("dudaone")) return "Duda";
+  if (gen.includes("drupal") || h("x-generator").includes("drupal")) return "Drupal";
+  if (gen.includes("joomla")) return "Joomla";
+  if (gen.includes("ghost")) return "Ghost";
+  if (has("sites.google.com") || gen.includes("google sites")) return "Google Sites";
+  return null;
+}
+
+export function generator(html) {
+  const m = String(html || "").match(/<meta\b[^>]*\bname\s*=\s*["']generator["'][^>]*>/i);
+  if (!m) return "";
+  const c = m[0].match(/\bcontent\s*=\s*["']([^"']*)["']/i);
+  return c ? c[1] : "";
+}
+
+/** WordPress version from the generator tag ("WordPress 6.4.3") or a feed's <generator>...?v=6.4.3</generator>. */
+export function wpVersionFrom(text) {
+  const g = generator(text).match(/wordpress\s*([0-9]+(?:\.[0-9]+){1,2})/i);
+  if (g) return g[1];
+  const f = String(text || "").match(/<generator>\s*https?:\/\/wordpress\.org\/\?v=([0-9]+(?:\.[0-9]+){1,2})\s*<\/generator>/i);
+  return f ? f[1] : null;
+}
+
+/** Major releases between a version and the current one: 6.4 to 7.2 is 8 (WordPress majors are x.y, y from 0 to 9). */
+export function wpMajorsBehind(version, latest) {
+  const p = (v) => String(v || "").split(".").map(Number);
+  const [a, b] = p(version), [c, d] = p(latest);
+  if (![a, b, c, d].every(Number.isFinite)) return null;
+  return Math.max(0, (c * 10 + d) - (a * 10 + b));
+}
+
+/** Home page basics from the headers and the page. links: up to 15 same-site page links for /checks/links. */
+export function homeBasics(headers, html, pageUrl, year) {
+  const xr = String((headers && headers["x-robots-tag"]) || "").toLowerCase();
+  const meta = (String(html).match(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i) || [""])[0].toLowerCase();
+  const noindex = xr.includes("noindex") || /content\s*=\s*["'][^"']*noindex/.test(meta);
+  let copyrightYear = null;
+  const re = /(?:©|&copy;|&#169;|&#xa9;|copyright)[^<]{0,60}?((?:19|20)\d{2})(?:\s*(?:-|–|&ndash;|to)\s*((?:19|20)\d{2}))?/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const y = Number(m[2] || m[1]);
+    if (y <= year + 1 && (copyrightYear === null || y > copyrightYear)) copyrightYear = y;
+  }
+  const privacyLink = /<a\b[^>]*\bhref\s*=\s*["'][^"']*privacy[^"']*["']/i.test(html) || /<a\b[^>]*>[^<]{0,80}privacy/i.test(html);
+  const links = sameSiteLinks(html, pageUrl);
+  return { noindex, copyrightYear, copyrightOld: copyrightYear !== null && copyrightYear <= year - 2, privacyLink, links };
+}
+
+export function sameSiteLinks(html, pageUrl) {
+  let base;
+  try { base = new URL(pageUrl); } catch { return []; }
+  const bare = (h) => h.replace(/^www\./, "");
+  const out = [], seen = new Set([base.pathname + base.search]);
+  const re = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(html)) && out.length < P_MAX_LINKS) {
+    const raw = m[1].trim();
+    if (!raw || raw.startsWith("#") || /^(mailto|tel|javascript|sms|data):/i.test(raw)) continue;
+    let u;
+    try { u = new URL(raw.replace(/&amp;/g, "&"), base); } catch { continue; }
+    if (!/^https?:$/.test(u.protocol) || bare(u.hostname.toLowerCase()) !== bare(base.hostname.toLowerCase())) continue;
+    if (/\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|pptx?|mp4|mp3)$/i.test(u.pathname)) continue;
+    const key = u.pathname + u.search;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    u.hash = "";
+    out.push(u.toString());
+  }
+  return out;
+}
+
+/** true when at least one AI company's crawler may read the site; robots.txt rules group by user agent. */
+export function aiCrawlersAllowed(robots) {
+  const groups = [];
+  let cur = null, lastWasAgent = false;
+  for (const line of String(robots || "").split(/\r?\n/)) {
+    const m = line.replace(/#.*$/, "").trim().match(/^([a-z-]+)\s*:\s*(.*)$/i);
+    if (!m) continue;
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === "user-agent") {
+      if (!lastWasAgent) { cur = { agents: [], disallowAll: false }; groups.push(cur); }
+      cur.agents.push(v.toLowerCase());
+      lastWasAgent = true;
+    } else {
+      lastWasAgent = false;
+      if (cur && k === "disallow" && v === "/") cur.disallowAll = true;
+    }
+  }
+  // An agent with its own group follows only that group; otherwise the * group applies.
+  const blocked = (a) => {
+    const own = groups.filter((g) => g.agents.includes(a));
+    if (own.length) return own.some((g) => g.disallowAll);
+    return groups.some((g) => g.agents.includes("*") && g.disallowAll);
+  };
+  return P_AI_AGENTS.some((a) => !blocked(a));
+}
+
+// ---------- fetching ----------
+
+async function timed(fetcher, url, init) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), P_TIMEOUT_MS);
+  try { return await fetcher(url, Object.assign({ signal: ctl.signal }, init || {})); }
+  finally { clearTimeout(t); }
+}
+
+async function readText(res) {
+  if (!res) return "";
+  try {
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let s = "";
+      while (s.length < P_MAX_BODY) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        s += dec.decode(value, { stream: true });
+      }
+      try { reader.cancel(); } catch {}
+      return s.slice(0, P_MAX_BODY);
+    }
+    if (typeof res.text === "function") return String(await res.text()).slice(0, P_MAX_BODY);
+  } catch {}
+  return "";
+}
+
+function headerObj(res) {
+  const o = {};
+  if (res && res.headers && typeof res.headers.forEach === "function") res.headers.forEach((v, k) => { o[String(k).toLowerCase()] = v; });
+  else if (res && res.headers && typeof res.headers === "object") for (const k of Object.keys(res.headers)) o[k.toLowerCase()] = res.headers[k];
+  return o;
+}
+
+async function dnsTxt(fetcher, name, type) {
+  try {
+    const res = await timed(fetcher, "https://dns.google/resolve?name=" + encodeURIComponent(name) + "&type=" + type, { headers: { accept: "application/json" } });
+    if (!res.ok) return null;
+    const j = await res.json();
+    if (j.Status === 3) return [];
+    if (j.Status !== 0) return null;
+    const want = { TXT: 16, NS: 2 }[type];
+    return (j.Answer || []).filter((a) => a.type === want).map((a) => {
+      let s = String(a.data || "").trim();
+      if (s.startsWith('"')) s = s.replace(/^"|"$/g, "").split(/"\s*"/).join("");
+      return s;
+    });
+  } catch { return null; }
+}
+
+/** SPF: +all (any server may send as you) and the number of DNS-querying terms, following include and redirect. */
+export async function spfDetails(record, fetcher) {
+  const plusAll = /(^|\s)\+?all(\s|$)/i.test(String(record).replace(/^v=spf1/i, ""));
+  let lookups = 0, queries = 0, unknown = false;
+  const seen = new Set();
+  async function walk(rec, depth) {
+    for (const t of String(rec).split(/\s+/).slice(1)) {
+      const term = t.replace(/^[-~?+]/, "").toLowerCase();
+      const inc = term.match(/^include:(.+)$/) || term.match(/^redirect=(.+)$/);
+      if (/^(a|mx|ptr)(:|\/|$)/.test(term) || /^exists:/.test(term)) lookups++;
+      if (!inc) continue;
+      lookups++;
+      if (lookups > P_SPF_LOOKUP_LIMIT || depth > 5 || seen.has(inc[1])) continue;
+      seen.add(inc[1]);
+      if (queries >= P_SPF_LOOKUP_LIMIT) { unknown = true; continue; }
+      queries++;
+      const recs = await dnsTxt(fetcher, inc[1], "TXT");
+      if (recs === null) { unknown = true; continue; }
+      const next = recs.find((r) => /^v=spf1(\s|$)/i.test(r));
+      if (next) await walk(next, depth + 1);
+    }
+  }
+  if (record) await walk(record, 0);
+  const tooMany = lookups > P_SPF_LOOKUP_LIMIT;
+  return { plusAll, lookups, tooMany, complete: !unknown || tooMany };
+}
+
+/**
+ * The profile for one subscriber. Inputs from checks.js: domain, website host, rdap { registrar, nameservers },
+ * mx host list, the SPF record (or ""), and the DMARC policy. year: the current year (Central time is close enough).
+ * wpLatest: WordPress's current version if the caller already has it (the run fetches it once otherwise).
+ */
+export async function runProfile(input, fetcher, year) {
+  const f = fetcher || ((u, o) => fetch(u, o));
+  const site = String(input.website || input.domain);
+  const pageUrl = "https://" + site + "/";
+  const out = {
+    registrar: input.registrar || null,
+    dnsHost: null, nameservers: input.nameservers || [],
+    mailHost: input.mx && input.mx.length ? nameFrom(MAIL_HOSTS, input.mx) || "another provider" : input.mx ? "none" : null,
+    platform: null, builder: false, behindCloudflare: null,
+    wp: null, home: null, httpsForward: null, aiAllowed: null, spf: null,
+  };
+
+  // DNS host: from the RDAP nameservers, or one NS lookup when the registry didn't list them.
+  let ns = out.nameservers;
+  if (!ns.length && input.domain) { const q = await dnsTxt(f, input.domain, "NS"); ns = q ? q.map(hostOnly) : []; out.nameservers = ns; }
+  out.dnsHost = ns.length ? nameFrom(DNS_HOSTS, ns) || ns[0].split(".").slice(-2).join(".") : null;
+
+  const [page, plain, robots] = await Promise.all([
+    timed(f, pageUrl, { redirect: "follow", headers: { "user-agent": P_UA } }).catch(() => null),
+    timed(f, "http://" + site + "/", { redirect: "manual", headers: { "user-agent": P_UA } }).catch(() => null),
+    timed(f, "https://" + site + "/robots.txt", { redirect: "follow", headers: { "user-agent": P_UA } }).catch(() => null),
+  ]);
+
+  if (page && page.status < 400) {
+    const headers = headerObj(page), html = await readText(page);
+    if (html) {
+      out.platform = platformFrom(headers, html);
+      out.builder = BUILDERS.has(out.platform);
+      out.behindCloudflare = String(headers.server || "").toLowerCase() === "cloudflare";
+      out.home = homeBasics(headers, html, page.url || pageUrl, year);
+      if (out.platform === "WordPress") {
+        let version = wpVersionFrom(html);
+        if (!version) {
+          const feed = await timed(f, "https://" + site + "/feed/", { redirect: "follow", headers: { "user-agent": P_UA } }).catch(() => null);
+          if (feed && feed.ok) version = wpVersionFrom(await readText(feed));
+        }
+        let latest = input.wpLatest || null;
+        if (version && !latest) latest = await wpCurrent(f);
+        const behind = version && latest ? wpMajorsBehind(version, latest) : null;
+        out.wp = { version: version || null, latest, behind, outdated: behind !== null && behind >= 2 };
+      }
+    }
+  }
+
+  if (plain) {
+    const loc = String((plain.headers && (typeof plain.headers.get === "function" ? plain.headers.get("location") : plain.headers.location)) || "");
+    if (plain.status >= 300 && plain.status < 400) out.httpsForward = /^https:\/\//i.test(loc);
+    else if (plain.status < 300) out.httpsForward = false;
+  }
+  if (robots) {
+    if (robots.status === 404) out.aiAllowed = true;
+    else if (robots.ok) out.aiAllowed = aiCrawlersAllowed(await readText(robots));
+  }
+  if (input.spfRecord) out.spf = await spfDetails(input.spfRecord, f);
+  else if (input.spfRecord === "") out.spf = { plusAll: false, lookups: 0, tooMany: false, complete: true, missing: true };
+  out.dmarcPolicy = input.dmarcPolicy || null;
+  return out;
+}
+
+export async function wpCurrent(fetcher) {
+  try {
+    const res = await timed(fetcher || ((u, o) => fetch(u, o)), "https://api.wordpress.org/core/version-check/1.7/", { headers: { accept: "application/json" } });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const o = (j.offers || [])[0];
+    return o ? String(o.current || o.version || "") || null : null;
+  } catch { return null; }
+}
+
+/** /checks/links: which of up to 15 same-site links answer 404 or 410. A block, timeout or other error is never "broken". */
+export async function brokenLinks(links, fetcher) {
+  const f = fetcher || ((u, o) => fetch(u, o));
+  const list = (links || []).slice(0, P_MAX_LINKS);
+  const broken = [];
+  let i = 0;
+  async function worker() {
+    while (i < list.length) {
+      const u = list[i++];
+      try {
+        const res = await timed(f, u, { redirect: "follow", headers: { "user-agent": P_UA } });
+        if (res.status === 404 || res.status === 410) broken.push(u);
+        try { if (res.body && typeof res.body.cancel === "function") res.body.cancel(); } catch {}
+      } catch {}
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  return { checked: list.length, broken: list.filter((u) => broken.includes(u)) };
+}

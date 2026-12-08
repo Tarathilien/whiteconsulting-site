@@ -25,6 +25,8 @@
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
 // from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
 
+import { registrarFromRdap, nameserversFromRdap, runProfile } from "./profile.js";
+
 export const C_DOMAIN_DAYS = 15;          // fewer days left than this (14 or less) is a problem
 export const C_DOMAIN_NOTICE_DAYS = 60;   // fewer than this (but not a problem) is a notice
 export const C_CERT_DAYS = 10;            // this many days left or fewer is a problem
@@ -143,7 +145,9 @@ export async function checkDomain(domain, fetcher, now) {
   else if (left !== null && left < C_DOMAIN_DAYS) problems.push("DOMAIN_EXPIRING");
   else if (left !== null && left < C_DOMAIN_NOTICE_DAYS) notices.push("DOMAIN_RENEWS_SOON");
   if (locked === false) problems.push("DOMAIN_UNLOCKED");
-  return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices };
+  // For the profile (T176): who the domain is registered with and its nameservers, from the same reply.
+  return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices,
+    registrar: registrarFromRdap(r.data), nameservers: nameserversFromRdap(r.data) };
 }
 
 // ---------- email ----------
@@ -186,6 +190,7 @@ export async function checkEmail(domain, fetcher, opts) {
   else {
     const spf = spfQ.records.filter((t) => /^v=spf1(\s|$)/i.test(t));
     out.spf = spf.length === 1 ? "ok" : spf.length === 0 ? "missing" : "multiple";
+    out.spfRecord = spf.length === 1 ? spf[0] : spf.length === 0 ? "" : null;   // for the profile (T176)
     // An SPF record that names any sender (include, a, mx, ip4, ip6, exists, redirect) means mail is sent for the domain.
     if (spf.length === 1) out.spfSends = spf[0].split(/\s+/).slice(1).some((m) => !/^[-~?+]?all$/i.test(m) && m !== "");
     if (out.spf === "missing") out.problems.push("SPF_MISSING");
@@ -202,6 +207,8 @@ export async function checkEmail(domain, fetcher, opts) {
 
   // A domain whose mail records say it takes no email: missing SPF or DMARC only lets others fake mail from it,
   // so it is a one-time notice, not a monthly problem (D113 item 3). A failed MX lookup proves nothing.
+  const mxHosts = mxQ.error ? null : mxQ.records.map((m) => m.split(/\s+/).pop()).filter((h) => h && h !== ".");
+  out.mxHosts = mxHosts;   // for the profile (T176)
   const detected = mxQ.error ? "" : providerFromMx(mxQ.records.map((m) => m.split(/\s+/).pop()));
   if (detected === "none") {
     out.mail = false;
@@ -357,5 +364,17 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
     for (const code of items[k].notices || []) notices.push({ item: k, code });
   }
   const unknown = Object.keys(items).filter((k) => items[k].status === "unknown");
-  return { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
+  const out = { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
+  // The profile (T176, D132): calm lines for the welcome and monthly emails, asked for with opts.profile. It never adds
+  // a problem or a notice, so it cannot change what is held, alerted or counted.
+  if (opts && opts.profile && !platform) {
+    try {
+      out.profile = await runProfile({ domain, website: site, registrar: d.registrar, nameservers: d.nameservers,
+        mx: e.mxHosts, spfRecord: e.spfRecord, dmarcPolicy: e.dmarcPolicy, wpLatest: opts.wpLatest }, f,
+        Number(new Date(now).toISOString().slice(0, 4)));
+    } catch (err) {
+      out.profile = { error: String((err && err.message) || err) };
+    }
+  }
+  return out;
 }
