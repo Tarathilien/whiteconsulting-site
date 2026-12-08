@@ -12,6 +12,8 @@
 // Cert Spotter's public certificate transparency API for the certificate expiry date.
 //
 // No Worker route calls this for arbitrary domains yet; /checks/test runs it for an allowlist of test domains.
+// Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
+// from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
 
 export const C_DOMAIN_DAYS = 60;
 export const C_CERT_DAYS = 30;
@@ -95,7 +97,8 @@ function txt(s) {
 }
 
 export function providerFromMx(mx) {
-  const hosts = mx.map((m) => m.toLowerCase());
+  // A "null MX" (0 .) says the domain takes no email at all.
+  const hosts = mx.map((m) => m.toLowerCase()).filter((h) => h && h !== ".");
   if (hosts.some((h) => /(^|\s|\.)(google\.com|googlemail\.com)\.?$/.test(h))) return "google";
   if (hosts.some((h) => /mail\.protection\.outlook\.com\.?$/.test(h))) return "microsoft";
   return hosts.length ? "other" : "none";
