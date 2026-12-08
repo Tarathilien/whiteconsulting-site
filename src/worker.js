@@ -41,7 +41,9 @@
 //
 // /checks/run (POST, server to server): the T114 Apps Script sends { secret, domain, website?, provider?,
 // dkimSelector?, confirmed? } with the shared T114_SECRET and gets the engine's JSON back. Client checks run
-// only this way; a wrong or missing secret gets 404 so the route reveals nothing.
+// only this way; a wrong or missing secret gets 404 so the route reveals nothing. The certificate lookup uses the
+// Cert Spotter account key in the Worker secret CERTSPOTTER_KEY when it is set (D114 item 1); without it the lookup
+// runs keyless, which Cert Spotter allows only for personal or evaluation use.
 //
 // /geo.js: tells the page roughly where the visitor is (Cloudflare's estimate
 // from the connection, rounded to about 7 miles) so the site can work out local
@@ -89,7 +91,7 @@ export default {
       return stripeWebhook(request, env);
     }
     if (url.pathname === "/checks/test") {
-      return checksTest(request, url);
+      return checksTest(request, env, url);
     }
     if (url.pathname === "/checks/run") {
       return checksRun(request, env);
@@ -1035,17 +1037,17 @@ async function checksRun(request, env) {
     dkimSelector: /^[A-Za-z0-9._-]{1,63}$/.test(String(body.dkimSelector || "")) ? String(body.dkimSelector) : "",
     confirmed: body.confirmed === true,
   };
-  const result = await runChecks(sub);
+  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY });
   return jsonOut(result, 200);
 }
 
 const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);
 
-async function checksTest(request, url) {
+async function checksTest(request, env, url) {
   if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
   const d = cleanDomain(url.searchParams.get("d"));
   if (!CHECK_TEST_DOMAINS.has(d)) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
-  const result = await runChecks({ domain: d });
+  const result = await runChecks({ domain: d }, undefined, undefined, { certKey: env.CERTSPOTTER_KEY });
   return new Response(JSON.stringify(result, null, 2), {
     status: 200,
     headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }),
