@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /checks/links, /manage and /restart
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/run, /checks/links, /manage and /restart
 // (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
@@ -44,9 +44,6 @@
 // and the webhook above records it. It calls Stripe with a restricted key: env.STRIPE_RESTART_KEY (live) or
 // env.STRIPE_RESTART_KEY_TEST (sandbox, for links the script makes for test rows).
 //
-// /checks/test?d=<domain>: runs the monthly check engine (src/checks.js, T127) for a short allowlist of test
-// domains and answers JSON, so the engine can be tried live.
-//
 // /checks/run (POST, server to server): the T114 Apps Script sends { secret, domain, website?, provider?,
 // dkimSelector?, confirmed? } with the shared T114_SECRET and gets the engine's JSON back. Client checks run
 // only this way; a wrong or missing secret gets 404 so the route reveals nothing. The certificate lookup uses the
@@ -63,7 +60,7 @@
 // showing the walkthrough, serve /sample.pdf instead and count that.
 // Counts are anonymous daily totals in Workers KV: no IP address, no identifier.
 
-import { runChecks, cleanDomain, cleanEntry } from "./checks.js";
+import { runChecks, cleanEntry } from "./checks.js";
 import { brokenLinks } from "./profile.js";
 
 const APP_ORIGIN = "https://sample-client-walkthrough-657c097e.base44.app";
@@ -107,9 +104,6 @@ export default {
     }
     if (url.pathname === "/stripe/webhook") {
       return stripeWebhook(request, env);
-    }
-    if (url.pathname === "/checks/test") {
-      return checksTest(request, env, url);
     }
     if (url.pathname === "/checks/run") {
       return checksRun(request, env);
@@ -1411,17 +1405,4 @@ async function checksLinks(request, env) {
   const host = links.length ? bare(links[0]) : "";
   const same = links.filter((u) => host && bare(u) === host);
   return jsonOut(await brokenLinks(same), 200);
-}
-
-const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);
-
-async function checksTest(request, env, url) {
-  if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
-  const d = cleanDomain(url.searchParams.get("d"));
-  if (!CHECK_TEST_DOMAINS.has(d)) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
-  const result = await runChecks({ domain: d }, undefined, undefined, { certKey: env.CERTSPOTTER_KEY });
-  return new Response(JSON.stringify(result, null, 2), {
-    status: 200,
-    headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }),
-  });
 }

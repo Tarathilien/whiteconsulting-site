@@ -19,8 +19,9 @@
 // for the rest), Google's DNS-over-HTTPS JSON API for DNS records, the client's website itself, and
 // Cert Spotter's public certificate transparency API for the certificate expiry date.
 //
-// The Worker runs this for the T114 Apps Script at /checks/run (shared secret) and for an allowlist of test domains
-// at /checks/test. cleanEntry turns what a client typed in "Website to check" into the site and the domain to check,
+// The Worker runs this for the T114 Apps Script at /checks/run (shared secret) and for the public free check at
+// /checks/free (the /checks/test route was removed after launch, 12-09-2026). cleanEntry turns what a client
+// typed in "Website to check" into the site and the domain to check,
 // and flags entries that are a social page, a site builder address or an email address (D113 item 5).
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
 // from here), so the website check says nothing about whiteconsulting.org (C_SELF_HOST); client domains are on
