@@ -1348,7 +1348,7 @@ const RECORD_ID_RE = /^MC-(TEST-)?\d{3,}$/;
 function recordShell(title, inner) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <script src="/geo.js"></script><script src="/assets/sky.js?v=5"></script><title>${esc(title)} | Jared White Consulting</title>
-<link rel="icon" type="image/png" href="/assets/img/favicon.png"><link rel="stylesheet" href="/assets/site.css?v=45">
+<link rel="icon" type="image/png" href="/assets/img/favicon.png"><link rel="stylesheet" href="/assets/site.css?v=46">
 <style>.rec{width:100%;border-collapse:collapse;font-size:15px}.rec th,.rec td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}.rec th{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}@media print{.nav,footer,.noprint,.skip{display:none}}</style>
 </head><body><a class="skip" href="#main">Skip to content</a>
 <header class="nav"><div class="wrap"><a class="brand" href="/"><img src="/assets/img/logo.png" alt="" width="34" height="27"><span>Jared White Consulting</span></a></div></header>

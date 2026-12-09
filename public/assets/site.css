@@ -93,7 +93,7 @@ section.alt{background:var(--bg2)}
 .step span{color:var(--muted)}
 
 /* packages */
-.price{font-family:var(--serif);font-size:42px;font-weight:700;color:var(--gold);margin:4px 0 10px}
+.price{font-family:var(--serif);font-size:42px;font-weight:700;color:var(--ink);margin:4px 0 10px}
 .card ul{margin:10px 0 18px;padding-left:20px;color:var(--muted)}
 .card li{margin-bottom:6px}
 
