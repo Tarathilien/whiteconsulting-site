@@ -63,7 +63,7 @@
 // showing the walkthrough, serve /sample.pdf instead and count that.
 // Counts are anonymous daily totals in Workers KV: no IP address, no identifier.
 
-import { runChecks, cleanDomain } from "./checks.js";
+import { runChecks, cleanDomain, cleanEntry } from "./checks.js";
 import { brokenLinks } from "./profile.js";
 
 const APP_ORIGIN = "https://sample-client-walkthrough-657c097e.base44.app";
@@ -93,8 +93,17 @@ export default {
     if (url.pathname === "/email") {
       return emailPage(request, url);
     }
+    if (url.pathname === "/pay/checkup") {
+      return payCheckup(request, env, url);
+    }
     if (url.pathname === "/pay" || url.pathname.startsWith("/pay/")) {
       return pay(request, env, url);
+    }
+    if (url.pathname === "/checks/free") {
+      return checksFree(request, env);
+    }
+    if (url.pathname === "/checkup/fix") {
+      return checkupFix(request, env, url);
     }
     if (url.pathname === "/stripe/webhook") {
       return stripeWebhook(request, env);
@@ -932,7 +941,7 @@ function periodEnd(sub) {
   return Number((item && item.current_period_end) || sub.current_period_end || 0);
 }
 
-function subEvent(event) {
+export function subEvent(event) {
   if (!event || !event.data || !event.data.object) return null;
   const o = event.data.object;
   const base = { livemode: event.livemode === true, eventRef: clip(event.id, 120), at: new Date((Number(event.created) || Date.now() / 1000) * 1000).toISOString() };
@@ -944,8 +953,12 @@ function subEvent(event) {
       kind: "subscribed",
       subscriptionRef: idOf(o.subscription), customerRef: idOf(o.customer), processorRef: clip(o.id, 200),
       email: clip(cd.email, 254), name: clip(cd.name, 120), business: clip(ci.business_name || cd.business_name, 120),
-      domain: clip(fieldValue(o.custom_fields, "domain"), 253), provider: clip(fieldValue(o.custom_fields, "provider"), 20),
+      domain: (parseCheckupRef(o.client_reference_id) || {}).website || clip(fieldValue(o.custom_fields, "domain"), 253),
+      provider: clip(fieldValue(o.custom_fields, "provider"), 20),
       sendTo: clip(fieldValue(o.custom_fields, "sendto"), 254),
+      // T176 and T175 C4: where the sign-up came from, a ticked site-builder address, the card country, terms accepted.
+      source: (parseCheckupRef(o.client_reference_id) || {}).source || "", confirmed: !!(parseCheckupRef(o.client_reference_id) || {}).builder,
+      country: clip((cd.address && cd.address.country) || "", 2), terms: ((o.consent || {}).terms_of_service || "") === "accepted",
       amount: Math.round(Number(o.amount_total) || 0) / 100, currency: clip(o.currency, 10),
     });
   }
@@ -1166,6 +1179,121 @@ async function checksRun(request, env) {
   const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true,
     emailDomain: body.profile === true && typeof body.emailDomain === "string" ? body.emailDomain.slice(0, 253) : "" });
   return jsonOut(result, 200);
+}
+
+// ---------- T176: the free check on /checkup, the confirmed-website pay redirect, and the fix page ----------
+
+// The Monthly Tech Checkup Payment Link. T175 replaces it with the new link that requires the terms checkbox and
+// stops at 25 sign-ups (D131); /checkup is not linked anywhere until then.
+const CHECKUP_LINK = "https://buy.stripe.com/3cIbJ3dbr7pmbdU1Hi1VK05";
+const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
+const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
+
+// The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only):
+// "<source>__<host with dots as underscores>" plus "__b" when a site-builder address was ticked "our only website".
+export function checkupRef(source, host, builder) {
+  const src = CHECKUP_SOURCES.has(source) ? source : "web";
+  if (!/^[a-z0-9][a-z0-9.-]{0,180}\.[a-z]{2,63}$/.test(host)) return "";
+  return src + "__" + host.replace(/\./g, "_") + (builder ? "__b" : "");
+}
+export function parseCheckupRef(ref) {
+  // A host never has two dots in a row, so "__" only separates the parts.
+  const m = String(ref || "").match(/^(web|card|day90|decline)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(__b)?$/);
+  if (!m || m[2].length > 253) return null;
+  return { source: m[1], website: m[2].replace(/_/g, "."), builder: !!m[3] };
+}
+
+/** /pay/checkup?w=<website>[&b=1][&s=<source>]: the free check's Start button. Only a usable website goes on to Stripe. */
+async function payCheckup(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const back = new URL("/checkup/#check", url.origin).toString();
+  const e = cleanEntry(url.searchParams.get("w") || "");
+  const builder = e.flag === "builder" && url.searchParams.get("b") === "1";
+  if (!e.website || (e.flag && !builder)) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, builder);
+  if (!ref) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const dest = new URL(CHECKUP_LINK);
+  dest.searchParams.set("client_reference_id", ref);
+  return new Response(null, { status: 302, headers: Object.assign({ Location: dest.toString() }, COMMON_HEADERS) });
+}
+
+async function turnstileOk(env, token, ip) {
+  if (!env.TURNSTILE_SECRET || !token || String(token).length > 2048) return false;
+  try {
+    const form = new FormData();
+    form.append("secret", env.TURNSTILE_SECRET);
+    form.append("response", String(token));
+    if (ip) form.append("remoteip", ip);
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form, signal: AbortSignal.timeout(8000) });
+    const j = await res.json();
+    return j && j.success === true && (!j.action || j.action === "checkup");
+  } catch { return false; }
+}
+
+async function counted(env, key) {
+  try { return parseInt((await env.COUNTS.get(key)) || "0", 10) || 0; } catch { return 0; }
+}
+
+/**
+ * /checks/free (POST, the /checkup page): { website, token }. A Turnstile check, then 5 checks per visitor and 300 in
+ * all per day (counts in COUNTS, keyed by a hash of the address and the day; nothing else is kept). Runs the engine
+ * without the Cert Spotter key (D131 C1), so free checks never use up subscribers' certificate lookups.
+ * Answers { kind: ok | email | social | invalid | builder, website, domain, items } or { error: busy | robot | limit }.
+ */
+async function checksFree(request, env) {
+  const out = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const text = await request.text();
+  if (text.length > 4096) return out({ error: "invalid" }, 400);
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || typeof body.website !== "string") return out({ error: "invalid" }, 400);
+  const ip = request.headers.get("cf-connecting-ip") || "";
+  if (!(await turnstileOk(env, body.token, ip))) return out({ error: "robot" }, 403);
+  const day = centralDate();
+  const who = "free:" + day + ":" + (await hmacHex(env.TURNSTILE_SECRET, ip + "|" + day)).slice(0, 24);
+  const all = "free:" + day + ":all";
+  if ((await counted(env, all)) >= FREE_PER_DAY) return out({ error: "busy" }, 429);
+  if ((await counted(env, who)) >= FREE_PER_VISITOR) return out({ error: "limit" }, 429);
+  await bump(env, all);
+  await bump(env, who);
+  const e = cleanEntry(body.website.slice(0, 300));
+  if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
+  if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
+  const r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
+  if (!r || r.error || r.hold) return out({ kind: "invalid" }, 200);
+  const pick = (it) => it ? { status: it.status, problems: it.problems || [], expires: it.expires || "", daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
+    locked: it.locked === undefined ? null : it.locked, dkim: it.dkim || "" } : null;
+  return out({ kind: e.flag === "builder" ? "builder" : "ok", website: r.website || e.website, domain: r.domain,
+    items: { domain: pick(r.items.domain), email: pick(r.items.email), website: pick(r.items.website) } }, 200);
+}
+
+/**
+ * /checkup/fix?s=<subscriber>&k=<HMAC of "fix|<subscriber>">: the link in the "I need the right website" email
+ * (wording v2 item 6). GET shows a form; POST takes the website, and only a usable one goes to the T114 web app
+ * (action fixsite), which sets the subscriber's website so the next run sends the first checkup.
+ */
+async function checkupFix(request, env, url) {
+  const out = (html, status) => new Response(html, { status, headers: Object.assign({}, PAGE_HEADERS, {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }) });
+  const s = String(url.searchParams.get("s") || ""), k = String(url.searchParams.get("k") || "");
+  const page = (msg, form) => recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Which website should I check?</h1>${msg}` +
+    (form ? `<form method="post" action="/checkup/fix?s=${encodeURIComponent(s)}&amp;k=${encodeURIComponent(k)}" style="margin-top:18px"><label for="w" style="display:block;font-weight:600;margin-bottom:8px">Your organization's website</label>` +
+      `<input id="w" name="website" type="text" required maxlength="200" placeholder="yourorg.org" autocomplete="url" style="width:100%"><div class="btns" style="margin-top:14px"><button class="btn" type="submit">Use this website</button></div></form>` : "") +
+    `</div></section>`);
+  if (!env.T114_SECRET || !RECORD_ID_RE.test(s) || !/^[0-9a-f]{32}$/.test(k)) return out(page(`<p>This link isn't working. Email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p>`, false), 404);
+  const want = (await hmacHex(env.T114_SECRET, `fix|${s}`)).slice(0, 32);
+  if (!(await sameSecret(k, want))) return out(page(`<p>This link isn't working. Email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p>`, false), 404);
+  if (request.method === "GET" || request.method === "HEAD") return out(page(`<p>Enter your organization's website address, such as yourorg.org.</p>`, true), 200);
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const form = await readForm(request);
+  const e = cleanEntry(String((form && form.get("website")) || "").slice(0, 200));
+  if (!e.website || (e.flag && e.flag !== "builder")) {
+    return out(page(`<p>That doesn't look like your organization's own website. Enter an address such as yourorg.org.</p>`, true), 200);
+  }
+  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: e.flag === "builder" });
+  if (!res || !res.ok) return out(page(`<p>Please try again in a minute.</p>`, true), 503);
+  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within the hour.</p></div></section>`), 200);
 }
 
 // /checkup/renew.ics (GET, T176): a calendar file for a domain renewal, linked from the monthly email's board box.
