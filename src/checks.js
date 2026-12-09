@@ -243,9 +243,11 @@ export async function checkEmail(domain, fetcher, opts) {
     const dm = dmarcQ.records.filter((t) => /^v=DMARC1(\s*;|$)/i.test(t));
     out.dmarc = dm.length ? "ok" : "missing";
     if (dm.length) out.dmarcPolicy = ((dm[0].match(/;\s*p\s*=\s*([a-z]+)/i) || [])[1] || "").toLowerCase();
-    else if (!spfQ.error && spfQ.records.some((t) => /^v=DMARC1(\s*;|$)/i.test(t))) {
-      // A DMARC record on the domain itself instead of _dmarc is ignored by email systems; saying "no DMARC record"
-      // would read as wrong to an owner who sees one (Jared, 12-09-2026). If those records couldn't be read, it stays "missing".
+    // A DMARC record on the domain itself instead of _dmarc is ignored by email systems; saying "no DMARC record"
+    // would read as wrong to an owner who sees one (Jared, 12-09-2026). When the domain's own records couldn't be read,
+    // which of the two it is can't be told, so DMARC is unknown that time.
+    else if (spfQ.error) out.dmarc = "unknown";
+    else if (spfQ.records.some((t) => /^v=DMARC1(\s*;|$)/i.test(t))) {
       out.dmarc = "misplaced";
       out.problems.push("DMARC_MISPLACED");
     } else out.problems.push("DMARC_MISSING");
