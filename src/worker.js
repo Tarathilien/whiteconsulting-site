@@ -1186,7 +1186,7 @@ async function checksRun(request, env) {
 const CHECKUP_LINK = "https://buy.stripe.com/6oUaEZ3AR9xua9Q1Hi1VK06";   // plink_1UkldsPLMOXVqpEFIRKpF1ef: terms checkbox, cap of 25 (T175, 12-09-2026)
 const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline", "assess", "services", "footer"]);   // T183 added the last three
 const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
-const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
+const FREE_COUNT_TTL = 172800;   // seconds: each visitor's daily count (a code, never the address) is kept two days
 const FREE_SOURCE_TTL = 864000;  // seconds: the per-source totals (numbers only, T183) are kept ten days for the weekly digest
 
 // The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only, at
@@ -1242,14 +1242,17 @@ async function turnstileOk(env, token, ip) {
   } catch { return false; }
 }
 
+/** The day's free-check totals by source, { source: n } (an unreadable value counts as none). */
+async function sourceTally(env, day) {
+  try { const o = JSON.parse((await env.COUNTS.get("freesrc:" + day)) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
+}
+
 /** Adds 1 to today's count for one source in a single JSON key per day (a lost count never blocks a check). */
-async function bumpSource(env, day, source) {
-  const key = "freesrc:" + day;
+async function bumpSource(env, day, source, tally) {
   try {
-    let o = {};
-    try { o = JSON.parse((await env.COUNTS.get(key)) || "{}") || {}; } catch { o = {}; }
+    const o = Object.assign({}, tally || (await sourceTally(env, day)));
     o[source] = (parseInt(o[source], 10) || 0) + 1;
-    await env.COUNTS.put(key, JSON.stringify(o), { expirationTtl: FREE_SOURCE_TTL });
+    await env.COUNTS.put("freesrc:" + day, JSON.stringify(o), { expirationTtl: FREE_SOURCE_TTL });
   } catch { /* nothing */ }
 }
 
@@ -1296,14 +1299,14 @@ async function checksFree(request, env) {
   if (!(await turnstileOk(env, body.token, ip))) return out({ error: "robot" }, 403);
   const day = centralDate();
   const who = "free:" + day + ":" + (await hmacHex(env.TURNSTILE_SECRET, ip + "|" + day)).slice(0, 24);
-  const all = "free:" + day + ":all";
-  if ((await counted(env, all)) >= FREE_PER_DAY) return out({ error: "busy" }, 429);
+  // T183: the day's totals by source (where the visitor came from), numbers only; their sum is the day's total for
+  // the 300-a-day cap, so each check writes two keys (the free Workers plan allows 1,000 writes a day).
+  const tally = await sourceTally(env, day);
+  if (Object.values(tally).reduce((a, n) => a + (parseInt(n, 10) || 0), 0) >= FREE_PER_DAY) return out({ error: "busy" }, 429);
   if ((await counted(env, who)) >= FREE_PER_VISITOR) return out({ error: "limit" }, 429);
-  // The day's counts are deleted after two days (T175: the /privacy sentence says so).
-  await bump(env, all, FREE_COUNT_TTL);
+  // The visitor's count (a code made from the internet address and day) is deleted after two days, the totals after ten.
   await bump(env, who, FREE_COUNT_TTL);
-  // T183: one total per day and source (where the visitor came from), so the digest can say what brings people here.
-  await bumpSource(env, day, CHECKUP_SOURCES.has(body.source) ? body.source : "web");
+  await bumpSource(env, day, CHECKUP_SOURCES.has(body.source) ? body.source : "web", tally);
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
   if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);

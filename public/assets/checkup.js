@@ -34,9 +34,16 @@
   }
   input.addEventListener("focus", function () { if (widget === null) renderTs(); }, { once: true });
 
-  // T183: the sample month beside the form is always open on wide screens and folded on phones.
+  // T183: the sample month beside the form is open in the page (so it shows without script) and folded on phones.
+  // Widening a narrow window (a tablet turned sideways) opens it again, because wide screens hide its toggle
+  // (Fable review 12-09-2026).
   var sample = document.getElementById("fc-sample");
-  if (sample && window.matchMedia && window.matchMedia("(min-width: 901px)").matches) sample.open = true;
+  if (sample && window.matchMedia) {
+    var wide = window.matchMedia("(min-width: 901px)");
+    if (!wide.matches) sample.open = false;
+    var reopen = function (e) { if (e.matches) sample.open = true; };
+    if (wide.addEventListener) wide.addEventListener("change", reopen); else if (wide.addListener) wide.addListener(reopen);
+  }
 
   // T183 (D139 item 3): every result also points to the free assessment, which sees what a public check can't.
   var ASSESS = "/?src=checkup#journey-section";
