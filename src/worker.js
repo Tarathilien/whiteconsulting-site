@@ -1293,7 +1293,7 @@ async function checkupFix(request, env, url) {
   }
   const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: e.flag === "builder" });
   if (!res || !res.ok) return out(page(`<p>Please try again in a minute.</p>`, true), 503);
-  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within the hour.</p></div></section>`), 200);
+  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within one business day.</p></div></section>`), 200);
 }
 
 // /checkup/renew.ics (GET, T176): a calendar file for a domain renewal, linked from the monthly email's board box.

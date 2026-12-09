@@ -46,7 +46,7 @@
     SPF_MISSING: "Your domain has no SPF record, the list of services allowed to send email as you.",
     SPF_MULTIPLE: "Your domain has two SPF records.",
     DMARC_MISSING: "No DMARC record. Without it, scammers can more easily send email that looks like it came from you.",
-    DKIM_MISSING: "Your email isn't being signed, so other email systems can't confirm your messages really came from you."
+    DKIM_MISSING: "Your email isn't signed with your own domain, so other email systems can't confirm your messages really came from you."
   };
   function domainRow(it) {
     if (!it || it.status === "unknown") return { ok: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };

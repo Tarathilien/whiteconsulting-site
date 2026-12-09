@@ -35,10 +35,10 @@ const C_SHORT_CERT_DAYS = 20;             // certificates valid for less than th
 const C_LOCK_CC = new Set(["us", "co", "io", "ai", "me", "tv", "cc", "ws", "bz"]);
 const C_TIMEOUT_MS = 10000;
 // The certificate log lists every certificate issued for a name, not the one the site serves: 20 of 80 dates in the
-// second accuracy run (12-09-2026) were later than the served certificate's, so the expiry warning is off until its
-// wording says "expires by" (the latest date of any certificate, which the served one can't be later than). The tests
-// turn it on with opts.certWarn so the alert path stays tested; nothing in the Worker or Apps Script passes it.
-const C_CERT_WARN = false;
+// second accuracy run (12-09-2026) were later than the served certificate's. The date used is the latest of any valid
+// certificate, which the served one can't be later than, so the warning says "expires by" (approved 12-09-2026, D133
+// item 4). Set to false to switch the warning off; opts.certWarn turns it on regardless (tests).
+const C_CERT_WARN = true;
 const C_RDAP = {
   com: "https://rdap.verisign.com/com/v1/domain/",
   net: "https://rdap.verisign.com/net/v1/domain/",
