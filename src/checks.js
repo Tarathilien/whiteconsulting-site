@@ -25,6 +25,8 @@
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
 // from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
 
+import { registrarFromRdap, nameserversFromRdap, dnsHostName, mailHostName, runProfile } from "./profile.js";
+
 export const C_DOMAIN_DAYS = 15;          // fewer days left than this (14 or less) is a problem
 export const C_DOMAIN_NOTICE_DAYS = 60;   // fewer than this (but not a problem) is a notice
 export const C_CERT_DAYS = 10;            // this many days left or fewer is a problem
@@ -32,6 +34,11 @@ const C_SHORT_CERT_DAYS = 20;             // certificates valid for less than th
 // TLDs whose registries use the transfer lock: every generic TLD (three letters or more) and these country codes.
 const C_LOCK_CC = new Set(["us", "co", "io", "ai", "me", "tv", "cc", "ws", "bz"]);
 const C_TIMEOUT_MS = 10000;
+// The certificate log lists every certificate issued for a name, not the one the site serves: 20 of 80 dates in the
+// second accuracy run (12-09-2026) were later than the served certificate's. The date used is the latest of any valid
+// certificate, which the served one can't be later than, so the warning says "expires by" (approved 12-09-2026, D133
+// item 4). Set to false to switch the warning off; opts.certWarn turns it on regardless (tests).
+const C_CERT_WARN = true;
 const C_RDAP = {
   com: "https://rdap.verisign.com/com/v1/domain/",
   net: "https://rdap.verisign.com/net/v1/domain/",
@@ -67,9 +74,38 @@ export function baseDomain(host) {
 
 const C_SOCIAL = new Set(["facebook.com", "fb.com", "instagram.com", "linkedin.com", "x.com", "twitter.com", "youtube.com",
   "tiktok.com", "linktr.ee", "nextdoor.com", "yelp.com", "google.com", "goo.gl", "g.page"]);
-const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
+const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "wixstudio.com", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
   "wordpress.com", "square.site", "carrd.co", "webflow.io", "business.site", "myshopify.com", "jimdosite.com",
   "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site"]);
+// The builder's name for the notice and the emails (D134 item 12), by registered domain.
+export const C_BUILDER_NAMES = { "wixsite.com": "Wix", "wixstudio.io": "Wix", "wixstudio.com": "Wix", "squarespace.com": "Squarespace", "godaddysites.com": "GoDaddy",
+  "weebly.com": "Weebly", "weeblysite.com": "Weebly", "wordpress.com": "WordPress.com", "square.site": "Square", "carrd.co": "Carrd",
+  "webflow.io": "Webflow", "business.site": "Google", "myshopify.com": "Shopify", "jimdosite.com": "Jimdo", "mailchimpsites.com": "Mailchimp",
+  "blogspot.com": "Blogger", "framer.website": "Framer", "netlify.app": "Netlify", "vercel.app": "Vercel", "github.io": "GitHub Pages",
+  "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites" };
+// Domains a builder also sends visitors to (its own sign-in or "site not found" pages): landing there says nothing
+// about the subscriber's site.
+const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstudio.com", "editorx.io", "squarespace.com", "godaddy.com", "godaddysites.com",
+  "weebly.com", "weeblysite.com", "square.site", "squareup.com", "wordpress.com", "carrd.co", "webflow.io", "webflow.com", "business.site",
+  "myshopify.com", "shopify.com", "jimdosite.com", "jimdo.com", "mailchimpsites.com", "mailchimp.com", "blogspot.com", "blogger.com",
+  "framer.website", "framer.com", "netlify.app", "netlify.com", "vercel.app", "vercel.com", "github.io", "github.com", "pages.dev",
+  "cloudflare.com", "canva.site", "canva.com", "google.com"]);
+const C_BUILDER_SERVICE = /(^|\.)(login|logon|signin|signup|sso|auth|id|account|accounts|my|app|apps|admin|dashboard|manage|support|help|docs|status|api|public-api|subscribe|en|blog|store|shop|secure|wordpress)$/;
+// A builder address keeps its path (sites.google.com/view/yourorg, yourorg.wixsite.com/home): without it the check
+// would look at the builder's own site (go-live review 12-09-2026).
+const C_PATH_RE = /^\/[A-Za-z0-9._~%\/-]{1,99}$/;
+function entryPath(raw) {
+  const m = String(raw).replace(/^[a-z]+:\/\//i, "").match(/^[^\/?#]*(\/[^?#]*)?/);
+  const p = ((m && m[1]) || "").replace(/[.,;:!]+$/, "").replace(/\/+$/, "");   // a sentence's own period isn't part of the address (second review 14)
+  return C_PATH_RE.test(p) ? p : "";
+}
+export function builderName(host) {
+  const h = String(host || "").toLowerCase().replace(/\/.*$/, "");
+  if (h === "sites.google.com") return "Google Sites";
+  const b = baseDomain(h.replace(/^www\./, ""));
+  return b === "google.com" ? "" : C_BUILDER_NAMES[b] || "";
+}
+
 const C_MAILBOX = new Set(["gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "aol.com",
   "icloud.com", "me.com", "msn.com", "att.net", "sbcglobal.net", "comcast.net", "proton.me", "protonmail.com"]);
 
@@ -83,13 +119,16 @@ export function cleanEntry(v) {
   let raw = String(v == null ? "" : v).trim();
   let flag = "";
   if (raw.includes("@") && !/^[a-z]+:\/\//i.test(raw)) { raw = raw.split("@").pop(); flag = "email"; }
-  if (/^sites\.google\.com(\/|$)/i.test(raw.replace(/^[a-z]+:\/\//i, ""))) return { website: "sites.google.com", domain: "google.com", flag: "builder" };
+  if (/^sites\.google\.com(\/|$)/i.test(raw.replace(/^[a-z]+:\/\//i, ""))) {
+    const p = entryPath(raw);
+    return p ? { website: "sites.google.com" + p, domain: "google.com", flag: "builder", builder: "Google Sites" } : { website: "", domain: "", flag: "invalid" };
+  }
   const host = cleanHost(raw);
   if (!host) return { website: "", domain: "", flag: "invalid" };
   const domain = baseDomain(host.startsWith("www.") ? host.slice(4) : host);
   if (!flag && C_MAILBOX.has(domain)) flag = "email";
   else if (!flag && C_SOCIAL.has(domain)) flag = "social";
-  else if (!flag && C_BUILDER.has(domain)) flag = "builder";
+  else if (!flag && C_BUILDER.has(domain)) return { website: host + entryPath(raw), domain, flag: "builder", builder: builderName(host) };
   return { website: host, domain, flag };
 }
 
@@ -143,7 +182,9 @@ export async function checkDomain(domain, fetcher, now) {
   else if (left !== null && left < C_DOMAIN_DAYS) problems.push("DOMAIN_EXPIRING");
   else if (left !== null && left < C_DOMAIN_NOTICE_DAYS) notices.push("DOMAIN_RENEWS_SOON");
   if (locked === false) problems.push("DOMAIN_UNLOCKED");
-  return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices };
+  // For the profile (T176): who the domain is registered with and its nameservers, from the same reply.
+  return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices,
+    registrar: registrarFromRdap(r.data), nameservers: nameserversFromRdap(r.data), dnsHost: dnsHostName(nameserversFromRdap(r.data)) };
 }
 
 // ---------- email ----------
@@ -167,7 +208,8 @@ function txt(s) {
 
 export function providerFromMx(mx) {
   // A "null MX" (0 .) says the domain takes no email at all.
-  const hosts = mx.map((m) => m.toLowerCase()).filter((h) => h && h !== ".");
+  // An MX of "localhost" says the same thing (second accuracy run, 12-09-2026).
+  const hosts = mx.map((m) => m.toLowerCase().replace(/\.$/, "")).filter((h) => h && h !== "." && h !== "localhost");
   if (hosts.some((h) => /(^|\s|\.)(google\.com|googlemail\.com)\.?$/.test(h))) return "google";
   if (hosts.some((h) => /mail\.protection\.outlook\.com\.?$/.test(h))) return "microsoft";
   return hosts.length ? "other" : "none";
@@ -186,6 +228,7 @@ export async function checkEmail(domain, fetcher, opts) {
   else {
     const spf = spfQ.records.filter((t) => /^v=spf1(\s|$)/i.test(t));
     out.spf = spf.length === 1 ? "ok" : spf.length === 0 ? "missing" : "multiple";
+    out.spfRecord = spf.length === 1 ? spf[0] : spf.length === 0 ? "" : null;   // for the profile (T176)
     // An SPF record that names any sender (include, a, mx, ip4, ip6, exists, redirect) means mail is sent for the domain.
     if (spf.length === 1) out.spfSends = spf[0].split(/\s+/).slice(1).some((m) => !/^[-~?+]?all$/i.test(m) && m !== "");
     if (out.spf === "missing") out.problems.push("SPF_MISSING");
@@ -202,6 +245,12 @@ export async function checkEmail(domain, fetcher, opts) {
 
   // A domain whose mail records say it takes no email: missing SPF or DMARC only lets others fake mail from it,
   // so it is a one-time notice, not a monthly problem (D113 item 3). A failed MX lookup proves nothing.
+  // Sorted by preference, then name, so the order DNS answers in never reads as a change (go-live review 12-09-2026).
+  const mxSorted = mxQ.error ? null : mxQ.records.map((m) => m.trim().split(/\s+/)).map((p) => ({ pr: p.length > 1 ? Number(p[0]) || 0 : 0, h: p[p.length - 1] }))
+    .sort((a, b) => a.pr - b.pr || (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
+  const mxHosts = mxSorted ? mxSorted.map((x) => x.h).filter((h) => h && h !== "." && !/^localhost\.?$/i.test(h)) : null;
+  out.mxHosts = mxHosts;   // for the profile (T176)
+  out.mailHost = mailHostName(mxSorted ? mxSorted.map((x) => x.pr + " " + x.h) : null);   // the daily change watch compares this (T176)
   const detected = mxQ.error ? "" : providerFromMx(mxQ.records.map((m) => m.split(/\s+/).pop()));
   if (detected === "none") {
     out.mail = false;
@@ -232,7 +281,7 @@ export async function checkEmail(domain, fetcher, opts) {
   } else {
     const qs = await Promise.all(selectors.map((s) => dns(fetcher, s + "._domainkey." + domain, "TXT")));
     if (qs.some((q) => !q.error && q.records.some((t) => /(^|;)\s*p=[A-Za-z0-9+\/]/.test(t)))) out.dkim = "ok";
-    else if (qs.every((q) => q.error)) out.dkim = "unknown";
+    else if (qs.some((q) => q.error)) out.dkim = "unknown";   // one failed lookup proves nothing (go-live review 12-09-2026)
     else { out.dkim = "missing"; out.problems.push("DKIM_MISSING"); }
   }
 
@@ -276,6 +325,26 @@ function certPick(r, host, now) {
   return best ? { expires: new Date(best).toISOString(), shortLived: best - bestFrom < C_SHORT_CERT_DAYS * 86400000 } : { none: true };
 }
 
+/**
+ * A builder address (D134 item 12): a page the builder says isn't there (404, 410) is down; a refusal (401, 403) or a
+ * landing on the builder's own pages (a sign-in or "site not found" page elsewhere) can't be described, so nothing is
+ * said; a landing on another domain is the subscriber's own domain (forwardsTo) and the site loads there.
+ */
+function builderLanding(out, res, url, host) {
+  if (res.status === 404 || res.status === 410) { out.up = false; out.builderGone = res.status; return; }
+  if (res.status === 401 || res.status === 403) { out.up = null; out.refused = res.status; return; }
+  let lands = "";
+  try { lands = new URL(res.url || url).hostname.toLowerCase(); } catch {}
+  if (!lands || lands === host || !out.up) return;
+  const base = baseDomain(lands.replace(/^www\./, ""));
+  // Moved to another site on a builder (madquick9.wixsite.com/church to simplehyped.wixstudio.com/church, builder
+  // accuracy run 12-09-2026): it loads there, and that is still the builder's address, not a domain of their own.
+  // A builder's own service names (sign-in, account, help pages) are the builder's pages, not a customer's site (second review 10).
+  if (C_BUILDER.has(base) && lands !== base && !lands.startsWith("www.") && !C_BUILDER_SERVICE.test(lands.slice(0, -base.length - 1))) return;
+  if (C_BUILDER_OWN.has(base)) { out.up = null; out.elsewhere = lands; return; }
+  out.forwardsTo = lands.replace(/^www\./, "");
+}
+
 export async function checkWebsite(domain, fetcher, now, opts) {
   opts = opts || {};
   let url = String(opts.website || "").trim() || "https://" + domain + "/";
@@ -292,26 +361,61 @@ export async function checkWebsite(domain, fetcher, now, opts) {
     out.httpStatus = res.status;
     if (res.status === 525 || res.status === 526) { out.up = true; out.problems.push("CERT_INVALID"); }
     else out.up = res.status < 500;
+    if (opts.builder) builderLanding(out, res, url, host);
+    try { if (opts.builder && res.body && typeof res.body.cancel === "function") res.body.cancel(); } catch {}
   } catch (e) {
     const msg = String((e && e.message) || e);
     if (/certificate|ssl|tls/i.test(msg)) { out.up = true; out.problems.push("CERT_INVALID"); }
-    else { out.up = false; out.error = msg; }
+    else { out.up = false; out.error = msg; out.timedOut = ctl.signal.aborted; }
   } finally {
     clearTimeout(timer);
   }
+  // https doesn't answer at all, but the plain address loads: browsers warn before opening it (Chrome 154, October
+  // 2026, asks before any public site without HTTPS), so it is the security warning, not a site that is down
+  // (accuracy run 12-08-2026).
+  // A builder address always answers on https, so a failed secure fetch is never retried on plain http, where the
+  // builder rules would be skipped (second review 9).
+  if (out.up === false && out.httpStatus === undefined && /^https:/i.test(url) && !opts.builder) {
+    const ctl2 = new AbortController();
+    const t2 = setTimeout(() => ctl2.abort(), C_TIMEOUT_MS);
+    try {
+      const plain = await fetcher(url.replace(/^https:/i, "http:"), { redirect: "follow", signal: ctl2.signal, headers: { "user-agent": "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)" } });
+      // Only when the plain address stays on this site. One that goes elsewhere (a registrar's suspension page, a
+      // new name) can't be described truthfully either way, so nothing is said (second accuracy run, 12-09-2026).
+      let lands = "";
+      try { lands = new URL(plain.url || url.replace(/^https:/i, "http:")).hostname.toLowerCase(); } catch {}
+      const bare = (h) => h.replace(/^www\./, "");
+      const same = lands && (bare(lands) === bare(host) || bare(lands).endsWith("." + bare(host)) || bare(host).endsWith("." + bare(lands)));
+      // Forwarded on to a working https page: the secure address answered this time, so it is up (go-live review).
+      let endsHttps = false;
+      try { endsHttps = new URL(plain.url || "").protocol === "https:"; } catch {}
+      if (plain.status < 500 && same && endsHttps) { out.up = true; out.retried = true; }
+      else if (plain.status < 500 && same) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
+      else if (plain.status < 500) { out.up = null; out.elsewhere = bare(lands); }
+      else out.timedOut = false;   // the server answered with an error page: that is down, not slow
+      try { if (plain.body && typeof plain.body.cancel === "function") plain.body.cancel(); } catch {}
+    } catch {
+      if (!ctl2.signal.aborted) out.timedOut = false;
+    } finally { clearTimeout(t2); }
+  }
+  // No answer at all within the wait is a slow site as often as a down one (second accuracy run, 12-09-2026: a site
+  // that loads in 21 seconds was called down), so nothing is said. Down needs an answer: an error page, a refused
+  // connection or a name that doesn't resolve.
+  if (out.up === false && out.timedOut) { out.up = null; out.slow = true; }
   if (out.up === false) out.problems.push("SITE_DOWN");
 
-  if (/^https:/i.test(url)) {
+  // A builder address's certificate is the builder's to renew: nothing is said about it.
+  if (/^https:/i.test(url) && !out.httpOnly && out.up !== null && !opts.builder) {
     const c = await certExpiry(host, fetcher, now, opts.certKey);
     if (c.keyRejected) out.certKey = "rejected";
     if (c.expires) {
       out.certExpires = dayOf(c.expires);
       out.certDaysLeft = daysLeft(c.expires, now);
-      if (out.certDaysLeft <= C_CERT_DAYS && !c.shortLived && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
+      if ((C_CERT_WARN || opts.certWarn === true) && out.certDaysLeft <= C_CERT_DAYS && !c.shortLived && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
     } else out.certExpires = "";   // unknown: the email then says only that the secure connection works
   }
 
-  out.status = out.problems.includes("SITE_DOWN") ? "down" : out.problems.length ? "fix" : "ok";
+  out.status = out.up === null ? "unknown" : out.problems.includes("SITE_DOWN") ? "down" : out.problems.length ? "fix" : "ok";
   return out;
 }
 
@@ -332,22 +436,28 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
   const f = fetcher || ((u, o) => fetch(u, o));
   const entry = cleanEntry(sub.domain);
   if (entry.flag === "invalid") return { error: "invalid domain" };
-  if (entry.flag && !sub.confirmed) return { hold: entry.flag, entry: entry.website };
-  const domain = entry.domain;
-  const website = String(sub.website || "").trim() || entry.website;
-  const platform = entry.flag === "social" || entry.flag === "builder";
+  // A social page or a site builder's address is never checked as the subscriber's site: its domain and email are
+  // the platform's, and the email would say "I checked google.com" (go-live review 12-09-2026, D134 item 4).
+  // Confirmed still releases an email-address entry, whose domain is the organization's own.
+  // D134 item 12 (12-09-2026): a builder address the subscriber ticked "covers my website only" for is checked as a
+  // website only, at its full address, and named by that address, never by the builder's domain.
+  if (entry.flag && (!sub.confirmed || entry.flag === "social")) return { hold: entry.flag, entry: entry.website };
+  const builder = entry.flag === "builder";
+  const domain = builder ? entry.website : entry.domain;
+  const website = builder ? entry.website : String(sub.website || "").trim() || entry.website;
+  const platform = builder;
   const na = { status: "na", problems: [], notices: [] };
   let [d, e, w] = await Promise.all([
     platform ? na : checkDomain(domain, f, now),
     platform ? na : checkEmail(domain, f, sub),
-    checkWebsite(domain, f, now, Object.assign({}, sub, { website, certKey })),
+    checkWebsite(domain, f, now, Object.assign({}, sub, { website, certKey, certWarn: !!(opts && opts.certWarn), builder })),
   ]);
   // A bare domain that doesn't load or shows a certificate error is tried at www before anything is reported:
   // many sites only answer there (registrar forwarding without HTTPS on the bare name).
   let site = website;
-  const bad = (x) => (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
+  const bad = (x) => !!x.elsewhere || !!x.slow || (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
   if (!platform && !sub.website && site === domain && bad(w)) {
-    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain, certKey }));
+    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain, certKey, certWarn: !!(opts && opts.certWarn) }));
     if (!bad(w2)) { w = w2; site = "www." + domain; }
   }
   const items = { domain: d, email: e, website: w };
@@ -357,5 +467,23 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
     for (const code of items[k].notices || []) notices.push({ item: k, code });
   }
   const unknown = Object.keys(items).filter((k) => items[k].status === "unknown");
-  return { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
+  const out = { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
+  if (builder) { out.builder = entry.builder || builderName(entry.website) || ""; if (w.forwardsTo) out.forwardsTo = w.forwardsTo; }
+  // The profile (T176, D132): calm lines for the welcome and monthly emails, asked for with opts.profile. It never adds
+  // a problem or a notice, so it cannot change what is held, alerted or counted.
+  // The subscriber's email address is at another domain of theirs (T176): check that domain's email records too.
+  const also = opts && opts.profile && opts.emailDomain ? cleanDomain(opts.emailDomain) : "";
+  if (also && also !== domain && !platform) {
+    try { out.emailAlso = Object.assign({ domain: also }, await checkEmail(also, f, {})); } catch { out.emailAlso = { domain: also, status: "unknown" }; }
+  }
+  if (opts && opts.profile && !platform) {
+    try {
+      out.profile = await runProfile({ domain, website: site, registrar: d.registrar, nameservers: d.nameservers,
+        mx: e.mxHosts, spfRecord: e.spfRecord, dmarcPolicy: e.dmarcPolicy, wpLatest: opts.wpLatest }, f,
+        Number(new Date(now).toISOString().slice(0, 4)));
+    } catch (err) {
+      out.profile = { error: String((err && err.message) || err) };
+    }
+  }
+  return out;
 }

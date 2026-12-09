@@ -6,7 +6,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/sample", "/sample/*", "/geo.js", "/plan", "/email", "/pay", "/pay/*", "/stripe/webhook", "/checks/test", "/checks/run", "/manage", "/restart"]
+    "run_worker_first": ["/sample", "/sample/*", "/geo.js", "/plan", "/email", "/pay", "/pay/*", "/stripe/webhook", "/checks/test", "/checks/run", "/checks/links", "/manage", "/restart", "/checkup/record", "/checkup/renew.ics", "/checkup/fix", "/checks/free"]
   },
   "kv_namespaces": [
     { "binding": "COUNTS", "id": "61be088e79ea4e579adcf9e14d65869f" }

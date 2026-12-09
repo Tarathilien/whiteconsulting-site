@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /manage and /restart
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/test, /checks/run, /checks/links, /manage and /restart
 // (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
@@ -63,7 +63,8 @@
 // showing the walkthrough, serve /sample.pdf instead and count that.
 // Counts are anonymous daily totals in Workers KV: no IP address, no identifier.
 
-import { runChecks, cleanDomain } from "./checks.js";
+import { runChecks, cleanDomain, cleanEntry } from "./checks.js";
+import { brokenLinks } from "./profile.js";
 
 const APP_ORIGIN = "https://sample-client-walkthrough-657c097e.base44.app";
 const MARKER = "wc-sample-walkthrough";
@@ -92,8 +93,17 @@ export default {
     if (url.pathname === "/email") {
       return emailPage(request, url);
     }
+    if (url.pathname === "/pay/checkup") {
+      return payCheckup(request, env, url);
+    }
     if (url.pathname === "/pay" || url.pathname.startsWith("/pay/")) {
       return pay(request, env, url);
+    }
+    if (url.pathname === "/checks/free") {
+      return checksFree(request, env);
+    }
+    if (url.pathname === "/checkup/fix") {
+      return checkupFix(request, env, url);
     }
     if (url.pathname === "/stripe/webhook") {
       return stripeWebhook(request, env);
@@ -103,6 +113,15 @@ export default {
     }
     if (url.pathname === "/checks/run") {
       return checksRun(request, env);
+    }
+    if (url.pathname === "/checks/links") {
+      return checksLinks(request, env);
+    }
+    if (url.pathname === "/checkup/record") {
+      return checkupRecord(request, env, url);
+    }
+    if (url.pathname === "/checkup/renew.ics") {
+      return renewCalendar(url);
     }
     if (url.pathname === "/manage") {
       return manage(request, url);
@@ -179,10 +198,10 @@ async function appIsUp(target) {
   }
 }
 
-async function bump(env, key) {
+async function bump(env, key, ttl) {
   try {
     const now = parseInt((await env.COUNTS.get(key)) || "0", 10) || 0;
-    await env.COUNTS.put(key, String(now + 1));
+    await env.COUNTS.put(key, String(now + 1), ttl ? { expirationTtl: ttl } : undefined);
   } catch {
     // A lost count never blocks the visit.
   }
@@ -922,7 +941,7 @@ function periodEnd(sub) {
   return Number((item && item.current_period_end) || sub.current_period_end || 0);
 }
 
-function subEvent(event) {
+export function subEvent(event) {
   if (!event || !event.data || !event.data.object) return null;
   const o = event.data.object;
   const base = { livemode: event.livemode === true, eventRef: clip(event.id, 120), at: new Date((Number(event.created) || Date.now() / 1000) * 1000).toISOString() };
@@ -934,8 +953,12 @@ function subEvent(event) {
       kind: "subscribed",
       subscriptionRef: idOf(o.subscription), customerRef: idOf(o.customer), processorRef: clip(o.id, 200),
       email: clip(cd.email, 254), name: clip(cd.name, 120), business: clip(ci.business_name || cd.business_name, 120),
-      domain: clip(fieldValue(o.custom_fields, "domain"), 253), provider: clip(fieldValue(o.custom_fields, "provider"), 20),
+      domain: (parseCheckupRef(o.client_reference_id) || {}).website || clip(fieldValue(o.custom_fields, "domain"), 253),
+      provider: clip(fieldValue(o.custom_fields, "provider"), 20),
       sendTo: clip(fieldValue(o.custom_fields, "sendto"), 254),
+      // T176 and T175 C4: where the sign-up came from, a ticked site-builder address, the card country, terms accepted.
+      source: (parseCheckupRef(o.client_reference_id) || {}).source || "", confirmed: !!(parseCheckupRef(o.client_reference_id) || {}).builder,
+      country: clip((cd.address && cd.address.country) || "", 2), terms: ((o.consent || {}).terms_of_service || "") === "accepted",
       amount: Math.round(Number(o.amount_total) || 0) / 100, currency: clip(o.currency, 10),
     });
   }
@@ -1021,7 +1044,8 @@ async function stripeWebhook(request, env) {
 
 const STRIPE_API = "https://api.stripe.com/v1";
 const RESTART_TIMEOUT_MS = 8000;
-const RESTART_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}$/;   // the Domain cell as the records sheet keeps it (cleaned, lowercase)
+// The Domain cell as the records sheet keeps it (cleaned, host lowercase); a builder address keeps its path (second review 3).
+const RESTART_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}(\/[A-Za-z0-9._~%\/-]{1,99})?$/;
 
 async function hmacHex(secret, text) {
   const enc = new TextEncoder();
@@ -1033,7 +1057,7 @@ async function hmacHex(secret, text) {
 /** The link's fields, or null when they are malformed or not signed by the T114 script. */
 async function restartLink(params, env) {
   const s = String(params.get("s") || ""), m = String(params.get("m") || ""), d = String(params.get("d") || ""), k = String(params.get("k") || "");
-  if (!/^sub_[A-Za-z0-9_]{6,200}$/.test(s) || (m !== "l" && m !== "t") || !RESTART_DOMAIN_RE.test(d) || d.length > 253 || !/^[0-9a-f]{32}$/.test(k)) return null;
+  if (!/^sub_[A-Za-z0-9_]{6,200}$/.test(s) || (m !== "l" && m !== "t") || !RESTART_DOMAIN_RE.test(d) || d.length > 360 || !/^[0-9a-f]{32}$/.test(k)) return null;
   if (!env.T114_SECRET) return null;
   const want = (await hmacHex(env.T114_SECRET, `restart|${s}|${m}|${d}`)).slice(0, 32);
   return (await sameSecret(k, want)) ? { s, m, d, k } : null;
@@ -1059,7 +1083,7 @@ const restartEnded = () => restartPage("This link no longer works",
   `<h1>This link no longer works</h1><p style="margin-top:16px">This checkup has ended or the link is incomplete, so there's nothing to pay.</p>`, 404);
 const restartRunning = (link) => restartPage("Your checkup is running",
   `<h1>Your checkup is running</h1><p class="meta">${esc(link.d)}</p>` +
-  `<p style="margin-top:16px">There's nothing to pay. Your next checkup arrives the first Tuesday of the month.</p>` +
+  `<p style="margin-top:16px">There's nothing to pay. Your checkups continue each month, usually the first Tuesday.</p>` +
   `<p><a class="link" href="/manage">Manage or cancel your checkup</a></p>`);
 const restartTrouble = () => restartPage("Please try again",
   `<h1>Please try again in a few minutes</h1><p style="margin-top:16px">Something went wrong on my end, and nothing was charged. Please try this link again in a few minutes.</p>`, 503);
@@ -1151,8 +1175,242 @@ async function checksRun(request, env) {
     dkimSelector: /^[A-Za-z0-9._-]{1,63}$/.test(String(body.dkimSelector || "")) ? String(body.dkimSelector) : "",
     confirmed: body.confirmed === true,
   };
-  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY });
+  // profile: true asks for the T176 profile lines (welcome and monthly runs only, to keep daily runs light).
+  // emailDomain (T176): the domain of the subscriber's own address when it differs, checked for email records too.
+  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true,
+    emailDomain: body.profile === true && typeof body.emailDomain === "string" ? body.emailDomain.slice(0, 253) : "" });
   return jsonOut(result, 200);
+}
+
+// ---------- T176: the free check on /checkup, the confirmed-website pay redirect, and the fix page ----------
+
+// The Monthly Tech Checkup Payment Link. T175 replaces it with the new link that requires the terms checkbox and
+// stops at 25 sign-ups (D131); /checkup is not linked anywhere until then.
+const CHECKUP_LINK = "https://buy.stripe.com/6oUaEZ3AR9xua9Q1Hi1VK06";   // plink_1UkldsPLMOXVqpEFIRKpF1ef: terms checkbox, cap of 25 (T175, 12-09-2026)
+const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
+const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
+const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
+
+// The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only, at
+// most 200): "<source>__<host with dots as underscores>", then "__p<the path as hex>" for a site-builder address with a
+// path (D134 item 12), then "__b" when a site-builder address was ticked "covers my website only".
+export function checkupRef(source, website, builder) {
+  const src = CHECKUP_SOURCES.has(source) ? source : "web";
+  const i = String(website || "").indexOf("/");
+  const host = i < 0 ? String(website || "") : website.slice(0, i), path = i < 0 ? "" : website.slice(i);
+  if (!/^[a-z0-9][a-z0-9.-]{0,180}\.[a-z]{2,63}$/.test(host)) return "";
+  if (path && (!builder || !/^\/[A-Za-z0-9._~%\/-]{1,99}$/.test(path))) return "";
+  const hex = Array.from(new TextEncoder().encode(path)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const ref = src + "__" + host.replace(/\./g, "_") + (hex ? "__p" + hex : "") + (builder ? "__b" : "");
+  return ref.length <= 200 ? ref : "";
+}
+export function parseCheckupRef(ref) {
+  // A host never has two dots in a row, so "__" only separates the parts.
+  const m = String(ref || "").match(/^(web|card|day90|decline)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(?:__p((?:[0-9a-f]{2}){1,99}))?(__b)?$/);
+  if (!m || m[2].length > 253) return null;
+  let path = "";
+  if (m[3]) {
+    path = m[3].match(/../g).map((h) => String.fromCharCode(parseInt(h, 16))).join("");
+    if (!m[4] || !/^\/[A-Za-z0-9._~%\/-]{1,99}$/.test(path)) return null;
+  }
+  return { source: m[1], website: m[2].replace(/_/g, ".") + path, builder: !!m[4] };
+}
+
+/** /pay/checkup?w=<website>[&b=1][&s=<source>]: the free check's Start button. Only a usable website goes on to Stripe. */
+async function payCheckup(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const back = new URL("/checkup/#check", url.origin).toString();
+  const e = cleanEntry(url.searchParams.get("w") || "");
+  // A site-builder address goes on only with its tick (D134 item 12); any other flagged entry goes back to the free check.
+  const builder = e.flag === "builder" && url.searchParams.get("b") === "1";
+  if (!e.website || (e.flag && !builder)) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, builder);
+  if (!ref) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const dest = new URL(CHECKUP_LINK);
+  dest.searchParams.set("client_reference_id", ref);
+  return new Response(null, { status: 302, headers: Object.assign({ Location: dest.toString() }, COMMON_HEADERS) });
+}
+
+async function turnstileOk(env, token, ip) {
+  if (!env.TURNSTILE_SECRET || !token || String(token).length > 2048) return false;
+  try {
+    const form = new FormData();
+    form.append("secret", env.TURNSTILE_SECRET);
+    form.append("response", String(token));
+    if (ip) form.append("remoteip", ip);
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form, signal: AbortSignal.timeout(8000) });
+    const j = await res.json();
+    return j && j.success === true && (!j.action || j.action === "checkup");
+  } catch { return false; }
+}
+
+async function counted(env, key) {
+  try { return parseInt((await env.COUNTS.get(key)) || "0", 10) || 0; } catch { return 0; }
+}
+
+/**
+ * /checks/free (POST, the /checkup page): { website, token }. A Turnstile check, then 5 checks per visitor and 300 in
+ * all per day (counts in COUNTS, keyed by a hash of the address and the day; nothing else is kept). Runs the engine
+ * without the Cert Spotter key (D131 C1), so free checks never use up subscribers' certificate lookups.
+ * Answers { kind: ok | email | social | invalid | builder, website, domain, items } or { error: busy | robot | limit }.
+ */
+async function checksFree(request, env) {
+  const out = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const text = await request.text();
+  if (text.length > 4096) return out({ error: "invalid" }, 400);
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || typeof body.website !== "string") return out({ error: "invalid" }, 400);
+  const ip = request.headers.get("cf-connecting-ip") || "";
+  if (!(await turnstileOk(env, body.token, ip))) return out({ error: "robot" }, 403);
+  const day = centralDate();
+  const who = "free:" + day + ":" + (await hmacHex(env.TURNSTILE_SECRET, ip + "|" + day)).slice(0, 24);
+  const all = "free:" + day + ":all";
+  if ((await counted(env, all)) >= FREE_PER_DAY) return out({ error: "busy" }, 429);
+  if ((await counted(env, who)) >= FREE_PER_VISITOR) return out({ error: "limit" }, 429);
+  // The day's counts are deleted after two days (T175: the /privacy sentence says so).
+  await bump(env, all, FREE_COUNT_TTL);
+  await bump(env, who, FREE_COUNT_TTL);
+  const e = cleanEntry(body.website.slice(0, 300));
+  if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
+  if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
+  let r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
+  if (!r || r.error || r.hold) return out({ kind: "invalid" }, 200);
+  // A builder address that forwards to a domain of the organization's own: that domain is what gets checked.
+  let from = "";
+  if (r.forwardsTo) {
+    const f = cleanEntry(r.forwardsTo);
+    if (f.website && !f.flag) {
+      const r2 = await runChecks({ domain: f.website }, undefined, undefined, {});
+      if (r2 && !r2.error && !r2.hold) { from = e.website; r = r2; }
+    }
+  }
+  const pick = (it) => it ? { status: it.status, problems: it.problems || [], expires: it.expires || "", daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
+    locked: it.locked === undefined ? null : it.locked, dkim: it.dkim || "" } : null;
+  const isBuilder = !from && e.flag === "builder";
+  // A builder address whose website couldn't be checked would never get an email, and one too long for the sign-up
+  // reference can't reach Stripe: no Start button for either (second review 7 and 11).
+  const canStart = !isBuilder || (r.items.website && r.items.website.status !== "unknown" && !!checkupRef("web", e.website, true));
+  return out(Object.assign({ kind: isBuilder ? "builder" : "ok", website: r.website || e.website, domain: r.domain,
+    items: { domain: pick(r.items.domain), email: pick(r.items.email), website: pick(r.items.website) } },
+    isBuilder ? { builder: r.builder || e.builder || "", canStart } : {}, from ? { from } : {}), 200);
+}
+
+/**
+ * /checkup/fix?s=<subscriber>&k=<HMAC of "fix|<subscriber>">: the link in the "I need the right website" email
+ * (wording v2 item 6). GET shows a form; POST takes the website, and only a usable one goes to the T114 web app
+ * (action fixsite), which sets the subscriber's website so the next run sends the first checkup.
+ */
+async function checkupFix(request, env, url) {
+  const out = (html, status) => new Response(html, { status, headers: Object.assign({}, PAGE_HEADERS, {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }) });
+  const s = String(url.searchParams.get("s") || ""), k = String(url.searchParams.get("k") || "");
+  const page = (msg, form) => recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Which website should I check?</h1>${msg}` +
+    (form ? `<form method="post" action="/checkup/fix?s=${encodeURIComponent(s)}&amp;k=${encodeURIComponent(k)}" style="margin-top:18px"><label for="w" style="display:block;font-weight:600;margin-bottom:8px">Your organization's website</label>` +
+      `<input id="w" name="website" type="text" required maxlength="200" placeholder="yourorg.org" autocomplete="url" style="width:100%"><div class="btns" style="margin-top:14px"><button class="btn" type="submit">Use this website</button></div></form>` : "") +
+    `</div></section>`);
+  if (!env.T114_SECRET || !RECORD_ID_RE.test(s) || !/^[0-9a-f]{32}$/.test(k)) return out(page(`<p>This link isn't working. Email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p>`, false), 404);
+  const want = (await hmacHex(env.T114_SECRET, `fix|${s}`)).slice(0, 32);
+  if (!(await sameSecret(k, want))) return out(page(`<p>This link isn't working. Email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p>`, false), 404);
+  if (request.method === "GET" || request.method === "HEAD") return out(page(`<p>Enter your organization's website address, such as yourorg.org.</p>`, true), 200);
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const form = await readForm(request);
+  const e = cleanEntry(String((form && form.get("website")) || "").slice(0, 200));
+  if (!e.website || (e.flag && e.flag !== "builder")) {
+    return out(page(`<p>That doesn't look like your organization's own website. Enter an address such as yourorg.org.</p>`, true), 200);
+  }
+  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: e.flag === "builder" });
+  if (!res || !res.ok) return out(page(`<p>Please try again in a minute.</p>`, true), 503);
+  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within two business days.</p></div></section>`), 200);
+}
+
+// /checkup/renew.ics (GET, T176): a calendar file for a domain renewal, linked from the monthly email's board box.
+// d = the domain, t = yyyy-MM-dd. One all-day event, "Renew <domain>", with a reminder 30 days before. Nothing is stored.
+const RENEW_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}\.[a-z]{2,63}$/;
+function renewCalendar(url) {
+  const d = String(url.searchParams.get("d") || "").toLowerCase();
+  const t = String(url.searchParams.get("t") || "");
+  if (!RENEW_DOMAIN_RE.test(d) || !/^\d{4}-\d{2}-\d{2}$/.test(t) || isNaN(Date.parse(t + "T00:00:00Z"))) {
+    return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  }
+  const day = t.replace(/-/g, "");
+  const next = new Date(Date.parse(t + "T00:00:00Z") + 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Jared White Consulting//Monthly Tech Checkup//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VEVENT", "UID:renew-" + d + "-" + day + "@whiteconsulting.org", "DTSTAMP:" + stamp, "DTSTART;VALUE=DATE:" + day, "DTEND;VALUE=DATE:" + next,
+    "SUMMARY:Renew " + d,
+    "DESCRIPTION:Your domain " + d + " is registered through this date. Check that auto-renew is on and the card on file is current.",
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Renew " + d + " in 30 days", "TRIGGER:-P30D", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  return new Response(ics, { status: 200, headers: Object.assign({}, COMMON_HEADERS, {
+    "content-type": "text/calendar; charset=utf-8", "content-disposition": 'attachment; filename="renew-' + d + '.ics"', "cache-control": "no-store" }) });
+}
+
+// /checkup/record (GET, T176): a subscriber's printable 12-month record, linked from the monthly email's board box.
+// s = the subscriber ID, k = the first 32 hex characters of HMAC-SHA256(T114_SECRET, "record|" + s), made by the T114 script
+// (CheckupMore.gs c4RecordUrl_). The data comes from the T114 web app (action "record"); the page is hidden from search engines.
+const RECORD_ID_RE = /^MC-(TEST-)?\d{3,}$/;
+function recordShell(title, inner) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<script src="/geo.js"></script><script src="/assets/sky.js?v=5"></script><title>${esc(title)} | Jared White Consulting</title>
+<link rel="icon" type="image/png" href="/assets/img/favicon.png"><link rel="stylesheet" href="/assets/site.css?v=45">
+<style>.rec{width:100%;border-collapse:collapse;font-size:15px}.rec th,.rec td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}.rec th{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}@media print{.nav,footer,.noprint,.skip{display:none}}</style>
+</head><body><a class="skip" href="#main">Skip to content</a>
+<header class="nav"><div class="wrap"><a class="brand" href="/"><img src="/assets/img/logo.png" alt="" width="34" height="27"><span>Jared White Consulting</span></a></div></header>
+<main id="main">${inner}</main>
+<footer><div class="wrap"><div><b style="color:#EAEEF5">Jared White Consulting</b><br>Northeast Arkansas<br>&copy; 2026 Jared White Consulting</div>
+<div><a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a></div><div><a href="/privacy/">Privacy</a></div></div></footer>
+<script src="/assets/site.js?v=5"></script><script src="/assets/record.js?v=1"></script></body></html>`;
+}
+function recordPageHtml(data) {
+  const rows = (list, cols) => list.map((r) => "<tr>" + cols.map((c) => "<td>" + esc(String(r[c] === undefined ? "" : r[c])) + "</td>").join("") + "</tr>").join("");
+  return recordShell("Monthly Tech Checkup record",
+    `<div class="page-hero"><div class="wrap"><div class="eyebrow">Monthly Tech Checkup record</div><h1 style="font-size:clamp(30px,5vw,48px)">${esc(data.org)}</h1>` +
+    `<p class="lede">${esc(data.domain)} &middot; checked daily since ${esc(data.since)} &middot; record as of ${esc(data.asOf)}</p>` +
+    `<div class="btns noprint" style="margin-top:18px"><button type="button" class="btn" data-print>Print this record</button></div></div></div>` +
+    `<section><div class="wrap narrow"><h2 style="font-size:26px">Checks by month</h2><table class="rec"><tr><th>Month</th><th>Checks</th><th>Problems found</th><th>Fixed</th></tr>` +
+    rows(data.months || [], ["month", "checks", "found", "fixed"]) + `</table>` +
+    ((data.events || []).length ? `<h2 style="font-size:26px;margin-top:40px">What happened</h2><table class="rec"><tr><th>Date</th><th>Event</th></tr>` + rows(data.events, ["date", "text"]) + `</table>` : "") +
+    `<p class="fine" style="margin-top:22px">Prepared by Jared White Consulting from automated checks of public records about ${esc(data.domain)}. It shows what the Monthly Tech Checkup found and sent. It is not a security audit or a compliance review.</p>` +
+    `</div></section>`);
+}
+async function checkupRecord(request, env, url) {
+  // The site's own stylesheet, fonts and scripts (same origin); nothing else.
+  const out = (html, status) => new Response(html, { status, headers: Object.assign({}, PAGE_HEADERS, {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }) });
+  const gone = () => out(recordShell("Record not available", `<section><div class="wrap narrow"><h1 style="font-size:32px">This link isn't working.</h1><p>Use the link in your latest monthly checkup email, or email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p></div></section>`), 404);
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const s = String(url.searchParams.get("s") || ""), k = String(url.searchParams.get("k") || "");
+  if (!env.T114_SECRET || !RECORD_ID_RE.test(s) || !/^[0-9a-f]{32}$/.test(k)) return gone();
+  const want = (await hmacHex(env.T114_SECRET, `record|${s}`)).slice(0, 32);
+  if (!(await sameSecret(k, want))) return gone();
+  let data;
+  try { data = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "record", id: s }); } catch { data = null; }
+  if (!data || !data.ok) return out(recordShell("Record not available", `<section><div class="wrap narrow"><h1 style="font-size:32px">Please try again in a minute.</h1><p>Your record couldn't be loaded just now.</p></div></section>`), 503);
+  return out(recordPageHtml(data), 200);
+}
+
+// /checks/links (POST, server to server, T176): the T114 script sends { secret, links: [up to 15 same-site page links
+// from the profile] } once a month and gets back { checked, broken }. Only a 404 or 410 counts as broken. Its own
+// route keeps these fetches out of the run call's subrequest budget.
+async function checksLinks(request, env) {
+  const jsonOut = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  if (!env.T114_SECRET) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  const text = await request.text();
+  if (text.length > MAX_CHECK_BODY * 8) return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || typeof body !== "object" || !(await sameSecret(body.secret || "", env.T114_SECRET))) {
+    return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  }
+  const links = (Array.isArray(body.links) ? body.links : []).map((u) => String(u).slice(0, 500)).filter((u) => /^https?:\/\/[^\s]+$/i.test(u)).slice(0, 15);
+  // Every link must be on one site: the first link's host, with or without www.
+  const bare = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+  const host = links.length ? bare(links[0]) : "";
+  const same = links.filter((u) => host && bare(u) === host);
+  return jsonOut(await brokenLinks(same), 200);
 }
 
 const CHECK_TEST_DOMAINS = new Set(["whiteconsulting.org", "example.org", "example.com"]);
