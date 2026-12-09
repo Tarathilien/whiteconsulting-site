@@ -1310,6 +1310,7 @@ async function checksFree(request, env) {
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
   if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
+  if (e.flag === "builderhome") return out({ kind: "builderhome", website: e.website, builder: e.builder || "" }, 200);
   let r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
   if (!r || r.error || r.hold) return out({ kind: "invalid" }, 200);
   // A builder address that forwards to a domain of the organization's own: that domain is what gets checked.

@@ -79,13 +79,14 @@ const C_SOCIAL = new Set(["facebook.com", "fb.com", "instagram.com", "linkedin.c
   "tiktok.com", "linktr.ee", "nextdoor.com", "yelp.com", "google.com", "goo.gl", "g.page"]);
 const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "wixstudio.com", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
   "wordpress.com", "square.site", "carrd.co", "webflow.io", "business.site", "myshopify.com", "jimdosite.com",
-  "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site"]);
+  "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site",
+  "jimdo.com", "jimdofree.com", "editorx.io"]);   // older Jimdo and Editor X sites live under these (Jared, 12-09-2026)
 // The builder's name for the notice and the emails (D134 item 12), by registered domain.
 export const C_BUILDER_NAMES = { "wixsite.com": "Wix", "wixstudio.io": "Wix", "wixstudio.com": "Wix", "squarespace.com": "Squarespace", "godaddysites.com": "GoDaddy",
   "weebly.com": "Weebly", "weeblysite.com": "Weebly", "wordpress.com": "WordPress.com", "square.site": "Square", "carrd.co": "Carrd",
   "webflow.io": "Webflow", "business.site": "Google", "myshopify.com": "Shopify", "jimdosite.com": "Jimdo", "mailchimpsites.com": "Mailchimp",
   "blogspot.com": "Blogger", "framer.website": "Framer", "netlify.app": "Netlify", "vercel.app": "Vercel", "github.io": "GitHub Pages",
-  "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites" };
+  "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites", "jimdo.com": "Jimdo", "jimdofree.com": "Jimdo", "editorx.io": "Wix" };
 // Domains a builder also sends visitors to (its own sign-in or "site not found" pages): landing there says nothing
 // about the subscriber's site.
 const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstudio.com", "editorx.io", "squarespace.com", "godaddy.com", "godaddysites.com",
@@ -93,6 +94,10 @@ const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstu
   "myshopify.com", "shopify.com", "jimdosite.com", "jimdo.com", "mailchimpsites.com", "mailchimp.com", "blogspot.com", "blogger.com",
   "framer.website", "framer.com", "netlify.app", "netlify.com", "vercel.app", "vercel.com", "github.io", "github.com", "pages.dev",
   "cloudflare.com", "canva.site", "canva.com", "google.com"]);
+// Builder companies' own domains where no customer sites live, with the name the free check gives (Jared, 12-09-2026).
+const C_BUILDER_HOME_NAMES = { "wix.com": "Wix", "godaddy.com": "GoDaddy", "squareup.com": "Square", "webflow.com": "Webflow",
+  "shopify.com": "Shopify", "mailchimp.com": "Mailchimp", "blogger.com": "Blogger", "framer.com": "Framer",
+  "netlify.com": "Netlify", "vercel.com": "Vercel", "github.com": "GitHub", "cloudflare.com": "Cloudflare", "canva.com": "Canva" };
 const C_BUILDER_SERVICE = /(^|\.)(login|logon|signin|signup|sso|auth|id|account|accounts|my|app|apps|admin|dashboard|manage|support|help|docs|status|api|public-api|subscribe|en|blog|store|shop|secure|wordpress)$/;
 // A builder address keeps its path (sites.google.com/view/yourorg, yourorg.wixsite.com/home): without it the check
 // would look at the builder's own site (go-live review 12-09-2026).
@@ -115,7 +120,8 @@ const C_MAILBOX = new Set(["gmail.com", "googlemail.com", "yahoo.com", "outlook.
 /**
  * What a client typed in "Website to check" -> { website, domain, flag }.
  * website: the host to load (keeps www if typed); domain: the registered domain for the domain and email checks.
- * flag: "" | "invalid" | "email" (they typed an email address or a mailbox provider) | "social" | "builder".
+ * flag: "" | "invalid" | "email" (they typed an email address or a mailbox provider) | "social" | "builder" |
+ * "builderhome" (the builder's own website, never a customer's).
  * A flagged entry is held for Jared to confirm the right site with the client (D113 item 5).
  */
 export function cleanEntry(v) {
@@ -124,13 +130,27 @@ export function cleanEntry(v) {
   if (raw.includes("@") && !/^[a-z]+:\/\//i.test(raw)) { raw = raw.split("@").pop(); flag = "email"; }
   if (/^sites\.google\.com(\/|$)/i.test(raw.replace(/^[a-z]+:\/\//i, ""))) {
     const p = entryPath(raw);
-    return p ? { website: "sites.google.com" + p, domain: "google.com", flag: "builder", builder: "Google Sites" } : { website: "", domain: "", flag: "invalid" };
+    if (p) return { website: "sites.google.com" + p, domain: "google.com", flag: "builder", builder: "Google Sites" };
+    // Nothing after the address is Google Sites' own page; a path that can't be used is a mistyped address.
+    const typed = String(raw).replace(/^[a-z]+:\/\//i, "").replace(/[?#].*$/, "").replace(/^[^\/]*/, "").replace(/[\/.,;:!]+$/, "");
+    return typed ? { website: "", domain: "", flag: "invalid" } : { website: "sites.google.com", domain: "google.com", flag: "builderhome", builder: "Google Sites" };
   }
   const host = cleanHost(raw);
   if (!host) return { website: "", domain: "", flag: "invalid" };
   const domain = baseDomain(host.startsWith("www.") ? host.slice(4) : host);
   if (!flag && C_MAILBOX.has(domain)) flag = "email";
   else if (!flag && C_SOCIAL.has(domain)) flag = "social";
+  // The builder's own website (squarespace.com, www.wordpress.com/pricing) is never anyone's site: a customer's site is a
+  // name under it (second review 14, Jared 12-09-2026).
+  else if (!flag && C_BUILDER.has(domain) && (host === domain || host === "www." + domain)) return { website: host, domain, flag: "builderhome", builder: C_BUILDER_NAMES[domain] || "" };
+  // A builder company's own domain (wix.com, godaddy.com): its home page and its service pages (help, sign-in) are the
+  // company's; any other address under it (an old Square store page, an old Wix address) is treated as a builder
+  // address, so a real customer site is never turned away (Jared, 12-09-2026).
+  else if (!flag && C_BUILDER_HOME_NAMES[domain]) {
+    const sub = host.startsWith("www.") ? host.slice(4) : host, label = sub === domain ? "" : sub.slice(0, -domain.length - 1), p = entryPath(raw);
+    if ((!label && !p) || (label && C_BUILDER_SERVICE.test(label))) return { website: host, domain, flag: "builderhome", builder: C_BUILDER_HOME_NAMES[domain] };
+    return { website: host + p, domain, flag: "builder", builder: C_BUILDER_HOME_NAMES[domain] };
+  }
   else if (!flag && C_BUILDER.has(domain)) return { website: host + entryPath(raw), domain, flag: "builder", builder: builderName(host) };
   return { website: host, domain, flag };
 }
@@ -454,7 +474,7 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
   // Confirmed still releases an email-address entry, whose domain is the organization's own.
   // D134 item 12 (12-09-2026): a builder address the subscriber ticked "covers my website only" for is checked as a
   // website only, at its full address, and named by that address, never by the builder's domain.
-  if (entry.flag && (!sub.confirmed || entry.flag === "social")) return { hold: entry.flag, entry: entry.website };
+  if (entry.flag && (!sub.confirmed || entry.flag === "social" || entry.flag === "builderhome")) return { hold: entry.flag, entry: entry.website };
   const builder = entry.flag === "builder";
   const domain = builder ? entry.website : entry.domain;
   const website = builder ? entry.website : String(sub.website || "").trim() || entry.website;
