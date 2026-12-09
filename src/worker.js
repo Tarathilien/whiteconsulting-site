@@ -1209,9 +1209,9 @@ async function payCheckup(request, env, url) {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
   const back = new URL("/checkup/#check", url.origin).toString();
   const e = cleanEntry(url.searchParams.get("w") || "");
-  const builder = e.flag === "builder" && url.searchParams.get("b") === "1";
-  if (!e.website || (e.flag && !builder)) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
-  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, builder);
+  // Any flagged entry (email address, social page, site builder) goes back to the free check (D134 item 4).
+  if (!e.website || e.flag) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, false);
   if (!ref) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
   const dest = new URL(CHECKUP_LINK);
   dest.searchParams.set("client_reference_id", ref);
@@ -1261,7 +1261,7 @@ async function checksFree(request, env) {
   await bump(env, who, FREE_COUNT_TTL);
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
-  if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
+  if (e.flag === "email" || e.flag === "social" || e.flag === "builder") return out({ kind: e.flag, website: e.website }, 200);
   const r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
   if (!r || r.error || r.hold) return out({ kind: "invalid" }, 200);
   const pick = (it) => it ? { status: it.status, problems: it.problems || [], expires: it.expires || "", daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
@@ -1290,10 +1290,10 @@ async function checkupFix(request, env, url) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
   const form = await readForm(request);
   const e = cleanEntry(String((form && form.get("website")) || "").slice(0, 200));
-  if (!e.website || (e.flag && e.flag !== "builder")) {
+  if (!e.website || e.flag) {
     return out(page(`<p>That doesn't look like your organization's own website. Enter an address such as yourorg.org.</p>`, true), 200);
   }
-  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: e.flag === "builder" });
+  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: false });
   if (!res || !res.ok) return out(page(`<p>Please try again in a minute.</p>`, true), 503);
   return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within one business day.</p></div></section>`), 200);
 }

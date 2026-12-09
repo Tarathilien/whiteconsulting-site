@@ -51,14 +51,16 @@
   function domainRow(it) {
     if (!it || it.status === "unknown") return { ok: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
     var probs = it.problems || [];
-    var soon = it.daysLeft !== null && it.daysLeft !== undefined && it.daysLeft < 60;
+    var soon = it.daysLeft !== null && it.daysLeft !== undefined && it.daysLeft >= 0 && it.daysLeft < 60;
     if (probs.indexOf("DOMAIN_EXPIRING") >= 0 || (soon && it.expires)) {
       var other = probs.filter(function (c) { return c !== "DOMAIN_EXPIRING" && DOMAIN_ROWS[c]; }).map(function (c) { return DOMAIN_ROWS[c]; });
-      return { ok: false, html: row("Domain", false, ["Renews " + mdy(it.expires) + ", in " + it.daysLeft + " days. If it lapses, your website and email stop working. Check that auto-renew is on and the card on file is current."].concat(other).join(" ")) };
+      return { ok: false, html: row("Domain", false, ["Renews " + mdy(it.expires) + ", in " + it.daysLeft + (it.daysLeft === 1 ? " day" : " days") + ". If it lapses, your website and email stop working. Check that auto-renew is on and the card on file is current."].concat(other).join(" ")) };
     }
     var texts = probs.map(function (c) { return DOMAIN_ROWS[c]; }).filter(Boolean);
     if (texts.length) return { ok: false, html: row("Domain", false, texts.join(" ")) };
-    return { ok: true, html: row("Domain", true, "Renews " + mdy(it.expires) + " and is locked, so no one can move it without you.") };
+    // "Locked" only when the registry said so (go-live review 12-09-2026: unknown locks were stated as locked).
+    if (!it.expires) return { ok: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
+    return { ok: true, html: row("Domain", true, "Renews " + mdy(it.expires) + (it.locked === true ? " and is locked, so no one can move it without you." : ".")) };
   }
   function emailRow(it, domain) {
     if (!it || it.status === "unknown") return { ok: true, html: row("Email security", true, "I couldn't finish this part of the check today.") };
@@ -81,20 +83,11 @@
   }
 
   function show(r) {
-    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid") {
+    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid" || r.kind === "builder") {
       var first = r.kind === "social" ? esc(r.website) + " is a social media page, not a website of your own."
+        : r.kind === "builder" ? "That address belongs to your website builder, not a website of your own."
         : r.kind === "email" ? "That looks like an email address, not a website." : "That isn't a website address.";
       out.innerHTML = '<div class="flag"><p style="margin:0"><b>' + first + "</b> Type your organization's own website address, such as yourorg.org.</p></div>";
-      return;
-    }
-    if (r.kind === "builder") {
-      var sr = siteRow(r.items && r.items.website, r.website);
-      out.innerHTML = '<div class="res"><h3>' + esc(r.website) + ": a site builder address</h3>" +
-        "<p>This address belongs to your website builder, so its domain and email records are the builder's, not yours. I can still check that your website loads.</p>" + sr.html +
-        '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:10px 0 0"><input type="checkbox" id="fc-only" style="width:auto;margin-top:5px"> This is our only website.</label>' +
-        startBtn(r.website, true) + "</div>";
-      var only = document.getElementById("fc-only"), start = document.getElementById("fc-start");
-      if (only && start) only.addEventListener("change", function () { if (only.checked) start.removeAttribute("aria-disabled"); else start.setAttribute("aria-disabled", "true"); });
       return;
     }
     var rows = [domainRow(r.items.domain), emailRow(r.items.email, r.domain), siteRow(r.items.website, r.website)];

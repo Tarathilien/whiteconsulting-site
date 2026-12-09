@@ -213,9 +213,12 @@ export async function checkEmail(domain, fetcher, opts) {
 
   // A domain whose mail records say it takes no email: missing SPF or DMARC only lets others fake mail from it,
   // so it is a one-time notice, not a monthly problem (D113 item 3). A failed MX lookup proves nothing.
-  const mxHosts = mxQ.error ? null : mxQ.records.map((m) => m.split(/\s+/).pop()).filter((h) => h && h !== "." && !/^localhost\.?$/i.test(h));
+  // Sorted by preference, then name, so the order DNS answers in never reads as a change (go-live review 12-09-2026).
+  const mxSorted = mxQ.error ? null : mxQ.records.map((m) => m.trim().split(/\s+/)).map((p) => ({ pr: p.length > 1 ? Number(p[0]) || 0 : 0, h: p[p.length - 1] }))
+    .sort((a, b) => a.pr - b.pr || (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
+  const mxHosts = mxSorted ? mxSorted.map((x) => x.h).filter((h) => h && h !== "." && !/^localhost\.?$/i.test(h)) : null;
   out.mxHosts = mxHosts;   // for the profile (T176)
-  out.mailHost = mailHostName(mxHosts);   // the daily change watch compares this (T176)
+  out.mailHost = mailHostName(mxSorted ? mxSorted.map((x) => x.pr + " " + x.h) : null);   // the daily change watch compares this (T176)
   const detected = mxQ.error ? "" : providerFromMx(mxQ.records.map((m) => m.split(/\s+/).pop()));
   if (detected === "none") {
     out.mail = false;
@@ -246,7 +249,7 @@ export async function checkEmail(domain, fetcher, opts) {
   } else {
     const qs = await Promise.all(selectors.map((s) => dns(fetcher, s + "._domainkey." + domain, "TXT")));
     if (qs.some((q) => !q.error && q.records.some((t) => /(^|;)\s*p=[A-Za-z0-9+\/]/.test(t)))) out.dkim = "ok";
-    else if (qs.every((q) => q.error)) out.dkim = "unknown";
+    else if (qs.some((q) => q.error)) out.dkim = "unknown";   // one failed lookup proves nothing (go-live review 12-09-2026)
     else { out.dkim = "missing"; out.problems.push("DKIM_MISSING"); }
   }
 
@@ -316,7 +319,7 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   // https doesn't answer at all, but the plain address loads: browsers warn before opening it (Chrome 154, October
   // 2026, asks before any public site without HTTPS), so it is the security warning, not a site that is down
   // (accuracy run 12-08-2026).
-  if (out.up === false && /^https:/i.test(url)) {
+  if (out.up === false && out.httpStatus === undefined && /^https:/i.test(url)) {
     const ctl2 = new AbortController();
     const t2 = setTimeout(() => ctl2.abort(), C_TIMEOUT_MS);
     try {
@@ -327,7 +330,11 @@ export async function checkWebsite(domain, fetcher, now, opts) {
       try { lands = new URL(plain.url || url.replace(/^https:/i, "http:")).hostname.toLowerCase(); } catch {}
       const bare = (h) => h.replace(/^www\./, "");
       const same = lands && (bare(lands) === bare(host) || bare(lands).endsWith("." + bare(host)) || bare(host).endsWith("." + bare(lands)));
-      if (plain.status < 500 && same) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
+      // Forwarded on to a working https page: the secure address answered this time, so it is up (go-live review).
+      let endsHttps = false;
+      try { endsHttps = new URL(plain.url || "").protocol === "https:"; } catch {}
+      if (plain.status < 500 && same && endsHttps) { out.up = true; out.retried = true; }
+      else if (plain.status < 500 && same) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
       else if (plain.status < 500) { out.up = null; out.elsewhere = bare(lands); }
       else out.timedOut = false;   // the server answered with an error page: that is down, not slow
       try { if (plain.body && typeof plain.body.cancel === "function") plain.body.cancel(); } catch {}
@@ -372,7 +379,10 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
   const f = fetcher || ((u, o) => fetch(u, o));
   const entry = cleanEntry(sub.domain);
   if (entry.flag === "invalid") return { error: "invalid domain" };
-  if (entry.flag && !sub.confirmed) return { hold: entry.flag, entry: entry.website };
+  // A social page or a site builder's address is never checked as the subscriber's site: its domain and email are
+  // the platform's, and the email would say "I checked google.com" (go-live review 12-09-2026, D134 item 4).
+  // Confirmed still releases an email-address entry, whose domain is the organization's own.
+  if (entry.flag && (!sub.confirmed || entry.flag === "social" || entry.flag === "builder")) return { hold: entry.flag, entry: entry.website };
   const domain = entry.domain;
   const website = String(sub.website || "").trim() || entry.website;
   const platform = entry.flag === "social" || entry.flag === "builder";

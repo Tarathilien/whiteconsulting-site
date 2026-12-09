@@ -51,7 +51,7 @@ function baseDomain(h) {
 
 /** Who runs the DNS, by nameserver: a familiar name, else the nameservers' own domain. null when unknown. */
 export function dnsHostName(ns) {
-  const list = (ns || []).map(hostOnly).filter(Boolean);
+  const list = (ns || []).map(hostOnly).filter(Boolean).sort();   // a stable order (go-live review 12-09-2026)
   return list.length ? nameFrom(DNS_HOSTS, list) || baseDomain(list[0]) : null;
 }
 
@@ -59,7 +59,9 @@ export function dnsHostName(ns) {
 export function mailHostName(mx) {
   if (mx === null || mx === undefined) return null;
   // "localhost" or a null MX is a parked domain's way of saying it takes no email (second accuracy run, 12-09-2026).
-  const list = mx.map((h) => hostOnly(String(h || "").trim().split(/\s+/).pop())).filter((h) => h && h !== "localhost" && h !== ".");
+  // The preferred server (lowest number), then alphabetical, so the order DNS answers in never reads as a change.
+  const list = mx.map((h) => String(h || "").trim().split(/\s+/)).map((p) => ({ pr: p.length > 1 ? Number(p[0]) || 0 : 0, h: hostOnly(p[p.length - 1]) }))
+    .filter((x) => x.h && x.h !== "localhost" && x.h !== ".").sort((a, b) => a.pr - b.pr || (a.h < b.h ? -1 : a.h > b.h ? 1 : 0)).map((x) => x.h);
   if (!list.length) return "none";
   return nameFrom(MAIL_HOSTS, list) || baseDomain(list[0]);
 }
@@ -146,9 +148,10 @@ export function wpMajorsBehind(version, latest) {
 /** Home page basics from the headers and the page. links: up to 15 same-site page links for /checks/links. */
 export function homeBasics(headers, html, pageUrl, year) {
   html = withoutScripts(html);
-  const xr = String((headers && headers["x-robots-tag"]) || "").toLowerCase();
-  const meta = (String(html).match(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i) || [""])[0].toLowerCase();
-  const noindex = xr.includes("noindex") || /content\s*=\s*["'][^"']*noindex/.test(meta);
+  // Only a rule for every crawler or for Google counts (go-live review 12-09-2026: another crawler's header, or a
+  // commented-out tag, was read as "tells Google not to list it").
+  const noindex = robotsHeaderNoindex((headers && headers["x-robots-tag"]) || "") ||
+    (String(html).match(/<meta\b[^>]*\bname\s*=\s*["'](?:robots|googlebot)["'][^>]*>/gi) || []).some((t) => /content\s*=\s*["'][^"']*\b(noindex|none)\b/i.test(t));
   let copyrightYear = null;
   const re = /(?:©|&copy;|&#169;|&#xa9;|copyright)[^<]{0,60}?((?:19|20)\d{2})(?:\s*(?:-|–|&ndash;|to)\s*((?:19|20)\d{2}))?/gi;
   let m;
@@ -166,6 +169,20 @@ export function homeBasics(headers, html, pageUrl, year) {
 }
 
 /** The page without <script>, <style>, <noscript> and <template> blocks: site builders put most of a page in scripts. */
+const P_ROBOTS_DIRECTIVES = new Set(["all", "noindex", "nofollow", "none", "noarchive", "nosnippet", "notranslate", "noimageindex",
+  "unavailable_after", "max-snippet", "max-image-preview", "max-video-preview", "indexifembedded", "nocache", "noodp", "noydir"]);
+/** true when an X-Robots-Tag header says noindex (or none) for every crawler or for googlebot. */
+export function robotsHeaderNoindex(value) {
+  let bot = null, hit = false;
+  for (const raw of String(value || "").toLowerCase().split(",")) {
+    let t = raw.trim();
+    const m = t.match(/^([a-z0-9_-]+)\s*:\s*(.*)$/);
+    if (m && !P_ROBOTS_DIRECTIVES.has(m[1])) { bot = m[1]; t = m[2]; }
+    if (/\b(noindex|none)\b/.test(t) && (bot === null || bot === "googlebot")) hit = true;
+  }
+  return hit;
+}
+
 export function withoutScripts(html) {
   html = String(html || "");
   const open = /<(script|style|noscript|template)\b/gi;
@@ -181,7 +198,8 @@ export function withoutScripts(html) {
     i = open.lastIndex = c.index + c[0].length;
   }
   if (i < html.length) parts.push(html.slice(i));
-  return parts.join("");
+  // HTML comments too: a commented-out tag is not on the page (go-live review 12-09-2026).
+  return parts.join("").replace(/<!--[\s\S]*?-->/g, "");
 }
 
 export function sameSiteLinks(html, pageUrl) {
@@ -193,6 +211,7 @@ export function sameSiteLinks(html, pageUrl) {
   let m;
   while ((m = re.exec(html)) && out.length < P_MAX_LINKS) {
     const raw = m[1].trim();
+    if (raw.length > 300) continue;   // keeps the stored first look small (go-live review 12-09-2026)
     if (!raw || raw.startsWith("#") || /^(mailto|tel|javascript|sms|data):/i.test(raw)) continue;
     // A link built by script ("+slink+", "{{href}}", "${url}") is not a real address (accuracy run 12-08-2026).
     if (/\{\{|\}\}|\$\{|%7b%7b|%7d%7d|^\+|\+$|["']\s*\+|\+\s*["']/i.test(raw)) continue;
@@ -381,12 +400,13 @@ export async function runProfile(input, fetcher, year) {
   // https (accuracy run 12-08-2026: 2 of 20 sites were wrongly flagged when only the first step was read).
   if (plain && !out.offSite && !out.parked) out.httpsForward = await endsSecure(f, plain, "http://" + site + "/");
   if (robots && !out.offSite && !out.parked) {
-    if (robots.status === 404) out.aiAllowed = true;
+    if (robots.status === 404) { out.aiAllowed = true; out.robotsRead = true; out.googleBlocked = false; }
     else if (robots.ok) {
       const txt = await readText(robots);
       out.aiAllowed = aiCrawlersAllowed(txt);
-      // The calm home page line says Google can find the site, so it is left out when robots.txt keeps Google away.
-      if (robotsBlocks(txt, "googlebot")) out.googleBlocked = true;
+      // The calm home page line says Google can find the site, so it needs robots.txt read and Google allowed.
+      out.robotsRead = true;
+      out.googleBlocked = robotsBlocks(txt, "googlebot");
     }
   }
   if (input.spfRecord) out.spf = await spfDetails(input.spfRecord, f);
@@ -440,17 +460,19 @@ export async function brokenLinks(links, fetcher) {
   const f = fetcher || ((u, o) => fetch(u, o));
   const list = (links || []).slice(0, P_MAX_LINKS);
   const broken = [];
-  let i = 0;
+  let i = 0, unsure = 0;
   async function worker() {
     while (i < list.length) {
       const u = list[i++];
       try {
         const res = await timed(f, u, { redirect: "follow", headers: { "user-agent": P_UA } });
         if (res.status === 404 || res.status === 410) broken.push(u);
+        else if (res.status >= 400) unsure++;   // refused or erroring: neither broken nor known to work
         try { if (res.body && typeof res.body.cancel === "function") res.body.cancel(); } catch {}
-      } catch {}
+      } catch { unsure++; }
     }
   }
   await Promise.all([worker(), worker(), worker(), worker(), worker()]);
-  return { checked: list.length, broken: list.filter((u) => broken.includes(u)) };
+  // "The links I checked all work" needs every link to have loaded (go-live review 12-09-2026).
+  return { checked: list.length, broken: list.filter((u) => broken.includes(u)), unsure };
 }
