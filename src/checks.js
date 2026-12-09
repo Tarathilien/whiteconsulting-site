@@ -23,7 +23,8 @@
 // at /checks/test. cleanEntry turns what a client typed in "Website to check" into the site and the domain to check,
 // and flags entries that are a social page, a site builder address or an email address (D113 item 5).
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
-// from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
+// from here), so the website check says nothing about whiteconsulting.org (C_SELF_HOST); client domains are on
+// other zones.
 
 import { registrarFromRdap, nameserversFromRdap, dnsHostName, mailHostName, runProfile } from "./profile.js";
 
@@ -34,6 +35,7 @@ const C_SHORT_CERT_DAYS = 20;             // certificates valid for less than th
 // TLDs whose registries use the transfer lock: every generic TLD (three letters or more) and these country codes.
 const C_LOCK_CC = new Set(["us", "co", "io", "ai", "me", "tv", "cc", "ws", "bz"]);
 const C_TIMEOUT_MS = 10000;
+const C_SELF_HOST = /(^|\.)whiteconsulting\.org$/i;   // this Worker's own zone
 // The certificate log lists every certificate issued for a name, not the one the site serves: 20 of 80 dates in the
 // second accuracy run (12-09-2026) were later than the served certificate's. The date used is the latest of any valid
 // certificate, which the served one can't be later than, so the warning says "expires by" (approved 12-09-2026, D133
@@ -353,6 +355,9 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   let host;
   try { host = new URL(url).hostname.toLowerCase(); } catch { return { status: "unknown", reason: "bad url" }; }
   const out = { url, problems: [], notices: [] };
+  // This Worker serves whiteconsulting.org and can't fetch its own zone: the live free check said
+  // "whiteconsulting.org didn't load just now" while it was loading (go-live smoke test 12-09-2026). Nothing is said.
+  if (C_SELF_HOST.test(host)) { out.up = null; out.self = true; out.status = "unknown"; return out; }
 
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), C_TIMEOUT_MS);
