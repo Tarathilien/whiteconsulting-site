@@ -74,18 +74,18 @@ export function baseDomain(host) {
 
 const C_SOCIAL = new Set(["facebook.com", "fb.com", "instagram.com", "linkedin.com", "x.com", "twitter.com", "youtube.com",
   "tiktok.com", "linktr.ee", "nextdoor.com", "yelp.com", "google.com", "goo.gl", "g.page"]);
-const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
+const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "wixstudio.com", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
   "wordpress.com", "square.site", "carrd.co", "webflow.io", "business.site", "myshopify.com", "jimdosite.com",
   "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site"]);
 // The builder's name for the notice and the emails (D134 item 12), by registered domain.
-export const C_BUILDER_NAMES = { "wixsite.com": "Wix", "wixstudio.io": "Wix", "squarespace.com": "Squarespace", "godaddysites.com": "GoDaddy",
+export const C_BUILDER_NAMES = { "wixsite.com": "Wix", "wixstudio.io": "Wix", "wixstudio.com": "Wix", "squarespace.com": "Squarespace", "godaddysites.com": "GoDaddy",
   "weebly.com": "Weebly", "weeblysite.com": "Weebly", "wordpress.com": "WordPress.com", "square.site": "Square", "carrd.co": "Carrd",
   "webflow.io": "Webflow", "business.site": "Google", "myshopify.com": "Shopify", "jimdosite.com": "Jimdo", "mailchimpsites.com": "Mailchimp",
   "blogspot.com": "Blogger", "framer.website": "Framer", "netlify.app": "Netlify", "vercel.app": "Vercel", "github.io": "GitHub Pages",
   "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites" };
 // Domains a builder also sends visitors to (its own sign-in or "site not found" pages): landing there says nothing
 // about the subscriber's site.
-const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "editorx.io", "squarespace.com", "godaddy.com", "godaddysites.com",
+const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstudio.com", "editorx.io", "squarespace.com", "godaddy.com", "godaddysites.com",
   "weebly.com", "weeblysite.com", "square.site", "squareup.com", "wordpress.com", "carrd.co", "webflow.io", "webflow.com", "business.site",
   "myshopify.com", "shopify.com", "jimdosite.com", "jimdo.com", "mailchimpsites.com", "mailchimp.com", "blogspot.com", "blogger.com",
   "framer.website", "framer.com", "netlify.app", "netlify.com", "vercel.app", "vercel.com", "github.io", "github.com", "pages.dev",
@@ -336,6 +336,9 @@ function builderLanding(out, res, url, host) {
   try { lands = new URL(res.url || url).hostname.toLowerCase(); } catch {}
   if (!lands || lands === host || !out.up) return;
   const base = baseDomain(lands.replace(/^www\./, ""));
+  // Moved to another site on a builder (madquick9.wixsite.com/church to simplehyped.wixstudio.com/church, builder
+  // accuracy run 12-09-2026): it loads there, and that is still the builder's address, not a domain of their own.
+  if (C_BUILDER.has(base) && lands !== base && !lands.startsWith("www.")) return;
   if (C_BUILDER_OWN.has(base)) { out.up = null; out.elsewhere = lands; return; }
   out.forwardsTo = lands.replace(/^www\./, "");
 }
