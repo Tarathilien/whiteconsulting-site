@@ -1162,7 +1162,9 @@ async function checksRun(request, env) {
     confirmed: body.confirmed === true,
   };
   // profile: true asks for the T176 profile lines (welcome and monthly runs only, to keep daily runs light).
-  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true });
+  // emailDomain (T176): the domain of the subscriber's own address when it differs, checked for email records too.
+  const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true,
+    emailDomain: body.profile === true && typeof body.emailDomain === "string" ? body.emailDomain.slice(0, 253) : "" });
   return jsonOut(result, 200);
 }
 

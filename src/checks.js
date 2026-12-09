@@ -368,6 +368,11 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
   const out = { domain, website: site, checkedAt: new Date(now).toISOString(), items, problems, notices, unknown, allClear: problems.length === 0 };
   // The profile (T176, D132): calm lines for the welcome and monthly emails, asked for with opts.profile. It never adds
   // a problem or a notice, so it cannot change what is held, alerted or counted.
+  // The subscriber's email address is at another domain of theirs (T176): check that domain's email records too.
+  const also = opts && opts.profile && opts.emailDomain ? cleanDomain(opts.emailDomain) : "";
+  if (also && also !== domain && !platform) {
+    try { out.emailAlso = Object.assign({ domain: also }, await checkEmail(also, f, {})); } catch { out.emailAlso = { domain: also, status: "unknown" }; }
+  }
   if (opts && opts.profile && !platform) {
     try {
       out.profile = await runProfile({ domain, website: site, registrar: d.registrar, nameservers: d.nameservers,
