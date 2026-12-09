@@ -128,8 +128,9 @@
       });
       return;
     }
-    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid") {
+    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid" || r.kind === "builderhome") {
       var first = r.kind === "social" ? esc(r.website) + " is a social media page, not a website of your own."
+        : r.kind === "builderhome" ? esc(r.website) + " belongs to " + (r.builder ? esc(r.builder) : "a website builder") + ", not to your organization."
         : r.kind === "email" ? "That looks like an email address, not a website." : "That isn't a website address.";
       out.innerHTML = '<div class="flag"><p style="margin:0"><b>' + first + "</b> Type your organization's own website address, such as yourorg.org.</p></div>";
       return;
