@@ -1082,7 +1082,7 @@ const restartEnded = () => restartPage("This link no longer works",
   `<h1>This link no longer works</h1><p style="margin-top:16px">This checkup has ended or the link is incomplete, so there's nothing to pay.</p>`, 404);
 const restartRunning = (link) => restartPage("Your checkup is running",
   `<h1>Your checkup is running</h1><p class="meta">${esc(link.d)}</p>` +
-  `<p style="margin-top:16px">There's nothing to pay. Your next checkup arrives the first Tuesday of the month.</p>` +
+  `<p style="margin-top:16px">There's nothing to pay. Your checkups continue each month, usually the first Tuesday.</p>` +
   `<p><a class="link" href="/manage">Manage or cancel your checkup</a></p>`);
 const restartTrouble = () => restartPage("Please try again",
   `<h1>Please try again in a few minutes</h1><p style="margin-top:16px">Something went wrong on my end, and nothing was charged. Please try this link again in a few minutes.</p>`, 503);
@@ -1190,18 +1190,29 @@ const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
 const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
 const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
 
-// The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only):
-// "<source>__<host with dots as underscores>" plus "__b" when a site-builder address was ticked "our only website".
-export function checkupRef(source, host, builder) {
+// The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only, at
+// most 200): "<source>__<host with dots as underscores>", then "__p<the path as hex>" for a site-builder address with a
+// path (D134 item 12), then "__b" when a site-builder address was ticked "covers my website only".
+export function checkupRef(source, website, builder) {
   const src = CHECKUP_SOURCES.has(source) ? source : "web";
+  const i = String(website || "").indexOf("/");
+  const host = i < 0 ? String(website || "") : website.slice(0, i), path = i < 0 ? "" : website.slice(i);
   if (!/^[a-z0-9][a-z0-9.-]{0,180}\.[a-z]{2,63}$/.test(host)) return "";
-  return src + "__" + host.replace(/\./g, "_") + (builder ? "__b" : "");
+  if (path && (!builder || !/^\/[A-Za-z0-9._~%\/-]{1,99}$/.test(path))) return "";
+  const hex = Array.from(new TextEncoder().encode(path)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const ref = src + "__" + host.replace(/\./g, "_") + (hex ? "__p" + hex : "") + (builder ? "__b" : "");
+  return ref.length <= 200 ? ref : "";
 }
 export function parseCheckupRef(ref) {
   // A host never has two dots in a row, so "__" only separates the parts.
-  const m = String(ref || "").match(/^(web|card|day90|decline)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(__b)?$/);
+  const m = String(ref || "").match(/^(web|card|day90|decline)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(?:__p((?:[0-9a-f]{2}){1,99}))?(__b)?$/);
   if (!m || m[2].length > 253) return null;
-  return { source: m[1], website: m[2].replace(/_/g, "."), builder: !!m[3] };
+  let path = "";
+  if (m[3]) {
+    path = m[3].match(/../g).map((h) => String.fromCharCode(parseInt(h, 16))).join("");
+    if (!m[4] || !/^\/[A-Za-z0-9._~%\/-]{1,99}$/.test(path)) return null;
+  }
+  return { source: m[1], website: m[2].replace(/_/g, ".") + path, builder: !!m[4] };
 }
 
 /** /pay/checkup?w=<website>[&b=1][&s=<source>]: the free check's Start button. Only a usable website goes on to Stripe. */
@@ -1209,9 +1220,10 @@ async function payCheckup(request, env, url) {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
   const back = new URL("/checkup/#check", url.origin).toString();
   const e = cleanEntry(url.searchParams.get("w") || "");
-  // Any flagged entry (email address, social page, site builder) goes back to the free check (D134 item 4).
-  if (!e.website || e.flag) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
-  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, false);
+  // A site-builder address goes on only with its tick (D134 item 12); any other flagged entry goes back to the free check.
+  const builder = e.flag === "builder" && url.searchParams.get("b") === "1";
+  if (!e.website || (e.flag && !builder)) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
+  const ref = checkupRef(String(url.searchParams.get("s") || "web"), e.website, builder);
   if (!ref) return new Response(null, { status: 302, headers: Object.assign({ Location: back }, COMMON_HEADERS) });
   const dest = new URL(CHECKUP_LINK);
   dest.searchParams.set("client_reference_id", ref);
@@ -1261,13 +1273,24 @@ async function checksFree(request, env) {
   await bump(env, who, FREE_COUNT_TTL);
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
-  if (e.flag === "email" || e.flag === "social" || e.flag === "builder") return out({ kind: e.flag, website: e.website }, 200);
-  const r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
+  if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
+  let r = await runChecks({ domain: e.website, confirmed: e.flag === "builder" }, undefined, undefined, {});
   if (!r || r.error || r.hold) return out({ kind: "invalid" }, 200);
+  // A builder address that forwards to a domain of the organization's own: that domain is what gets checked.
+  let from = "";
+  if (r.forwardsTo) {
+    const f = cleanEntry(r.forwardsTo);
+    if (f.website && !f.flag) {
+      const r2 = await runChecks({ domain: f.website }, undefined, undefined, {});
+      if (r2 && !r2.error && !r2.hold) { from = e.website; r = r2; }
+    }
+  }
   const pick = (it) => it ? { status: it.status, problems: it.problems || [], expires: it.expires || "", daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
     locked: it.locked === undefined ? null : it.locked, dkim: it.dkim || "" } : null;
-  return out({ kind: e.flag === "builder" ? "builder" : "ok", website: r.website || e.website, domain: r.domain,
-    items: { domain: pick(r.items.domain), email: pick(r.items.email), website: pick(r.items.website) } }, 200);
+  const isBuilder = !from && e.flag === "builder";
+  return out(Object.assign({ kind: isBuilder ? "builder" : "ok", website: r.website || e.website, domain: r.domain,
+    items: { domain: pick(r.items.domain), email: pick(r.items.email), website: pick(r.items.website) } },
+    isBuilder ? { builder: r.builder || e.builder || "" } : {}, from ? { from } : {}), 200);
 }
 
 /**
@@ -1290,12 +1313,12 @@ async function checkupFix(request, env, url) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
   const form = await readForm(request);
   const e = cleanEntry(String((form && form.get("website")) || "").slice(0, 200));
-  if (!e.website || e.flag) {
+  if (!e.website || (e.flag && e.flag !== "builder")) {
     return out(page(`<p>That doesn't look like your organization's own website. Enter an address such as yourorg.org.</p>`, true), 200);
   }
-  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: false });
+  const res = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "fixsite", id: s, website: e.website, builder: e.flag === "builder" });
   if (!res || !res.ok) return out(page(`<p>Please try again in a minute.</p>`, true), 503);
-  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within one business day.</p></div></section>`), 200);
+  return out(recordShell("Your Monthly Tech Checkup", `<section><div class="wrap narrow"><h1 style="font-size:32px">Thank you.</h1><p>I'll check ${esc(e.website)}, and your first checkup will follow within two business days.</p></div></section>`), 200);
 }
 
 // /checkup/renew.ics (GET, T176): a calendar file for a domain renewal, linked from the monthly email's board box.

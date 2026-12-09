@@ -83,9 +83,23 @@
   }
 
   function show(r) {
-    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid" || r.kind === "builder") {
+    // D134 item 12 (approved mockup 12-09-2026): a site-builder address gets the notice and the tick.
+    if (r.kind === "builder") {
+      var who = r.builder || "your website builder";
+      var sr = siteRow(r.items && r.items.website, r.website);
+      out.innerHTML = '<div class="res"><h3>This is your website builder\'s address</h3>' +
+        "<p>" + esc(r.website) + " belongs to " + esc(who) + ", not to your organization. Your checkup can still watch your website: whether it loads and whether its secure connection works. " +
+        "The domain, email security and look-alike checks need a domain your organization owns, such as yourorg.org, so they won't be part of your checkup.</p>" + sr.html +
+        '<div class="flag"><p style="margin:0"><b>Want a domain of your own?</b> It stays yours if you ever change website builders, it lets you use email addresses at your own name, and your checkup could then cover all of its checks. ' +
+        'Most website builders let you connect one, sometimes only on a paid plan. If you\'d like help, email me at <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p></div>' +
+        '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:16px 0 0"><input type="checkbox" id="fc-only" style="width:auto;margin-top:5px"> I understand my checkup will cover my website only.</label>' +
+        startBtn(r.website, true) + "</div>";
+      var only = document.getElementById("fc-only"), start = document.getElementById("fc-start");
+      if (only && start) only.addEventListener("change", function () { if (only.checked) start.removeAttribute("aria-disabled"); else start.setAttribute("aria-disabled", "true"); });
+      return;
+    }
+    if (r.kind === "social" || r.kind === "email" || r.kind === "invalid") {
       var first = r.kind === "social" ? esc(r.website) + " is a social media page, not a website of your own."
-        : r.kind === "builder" ? "That address belongs to your website builder, not a website of your own."
         : r.kind === "email" ? "That looks like an email address, not a website." : "That isn't a website address.";
       out.innerHTML = '<div class="flag"><p style="margin:0"><b>' + first + "</b> Type your organization's own website address, such as yourorg.org.</p></div>";
       return;
@@ -98,7 +112,9 @@
       : esc(r.website) + (partial ? ": nothing needs your attention" : ": all clear today");
     var fine = n ? "The Monthly Tech Checkup reminds you before a renewal and tells you when a fix shows up. Want help fixing these? My <a href=\"/services/\">Business Health Check</a> covers them."
       : "The Monthly Tech Checkup also watches for look-alike addresses, out-of-date website software and broken links, and tells you when anything changes.";
-    out.innerHTML = '<div class="res"><h3>' + head + "</h3>" + rows.map(function (x) { return x.html; }).join("") + '<p class="fine">' + fine + "</p>" + startBtn(r.website, false) + "</div>";
+    // A builder address that forwards to the organization's own domain: that domain was checked (pending Jared's OK).
+    var from = r.from ? "<p>" + esc(r.from) + " forwards to " + esc(r.website) + ", so I checked " + esc(r.website) + ".</p>" : "";
+    out.innerHTML = '<div class="res"><h3>' + head + "</h3>" + from + rows.map(function (x) { return x.html; }).join("") + '<p class="fine">' + fine + "</p>" + startBtn(r.website, false) + "</div>";
   }
   function fail(msg) { out.innerHTML = '<div class="flag"><p style="margin:0">' + esc(msg) + "</p></div>"; }
 
