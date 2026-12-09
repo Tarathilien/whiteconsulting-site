@@ -79,13 +79,14 @@ const C_SOCIAL = new Set(["facebook.com", "fb.com", "instagram.com", "linkedin.c
   "tiktok.com", "linktr.ee", "nextdoor.com", "yelp.com", "google.com", "goo.gl", "g.page"]);
 const C_BUILDER = new Set(["wixsite.com", "wixstudio.io", "wixstudio.com", "squarespace.com", "godaddysites.com", "weebly.com", "weeblysite.com",
   "wordpress.com", "square.site", "carrd.co", "webflow.io", "business.site", "myshopify.com", "jimdosite.com",
-  "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site"]);
+  "mailchimpsites.com", "blogspot.com", "framer.website", "netlify.app", "vercel.app", "github.io", "pages.dev", "canva.site",
+  "jimdo.com", "jimdofree.com", "editorx.io"]);   // older Jimdo and Editor X sites live under these (Jared, 12-09-2026)
 // The builder's name for the notice and the emails (D134 item 12), by registered domain.
 export const C_BUILDER_NAMES = { "wixsite.com": "Wix", "wixstudio.io": "Wix", "wixstudio.com": "Wix", "squarespace.com": "Squarespace", "godaddysites.com": "GoDaddy",
   "weebly.com": "Weebly", "weeblysite.com": "Weebly", "wordpress.com": "WordPress.com", "square.site": "Square", "carrd.co": "Carrd",
   "webflow.io": "Webflow", "business.site": "Google", "myshopify.com": "Shopify", "jimdosite.com": "Jimdo", "mailchimpsites.com": "Mailchimp",
   "blogspot.com": "Blogger", "framer.website": "Framer", "netlify.app": "Netlify", "vercel.app": "Vercel", "github.io": "GitHub Pages",
-  "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites" };
+  "pages.dev": "Cloudflare Pages", "canva.site": "Canva", "google.com": "Google Sites", "jimdo.com": "Jimdo", "jimdofree.com": "Jimdo", "editorx.io": "Wix" };
 // Domains a builder also sends visitors to (its own sign-in or "site not found" pages): landing there says nothing
 // about the subscriber's site.
 const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstudio.com", "editorx.io", "squarespace.com", "godaddy.com", "godaddysites.com",
@@ -94,8 +95,8 @@ const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstu
   "framer.website", "framer.com", "netlify.app", "netlify.com", "vercel.app", "vercel.com", "github.io", "github.com", "pages.dev",
   "cloudflare.com", "canva.site", "canva.com", "google.com"]);
 // Builder companies' own domains where no customer sites live, with the name the free check gives (Jared, 12-09-2026).
-const C_BUILDER_HOME_NAMES = { "wix.com": "Wix", "editorx.io": "Wix", "godaddy.com": "GoDaddy", "squareup.com": "Square", "webflow.com": "Webflow",
-  "shopify.com": "Shopify", "jimdo.com": "Jimdo", "mailchimp.com": "Mailchimp", "blogger.com": "Blogger", "framer.com": "Framer",
+const C_BUILDER_HOME_NAMES = { "wix.com": "Wix", "godaddy.com": "GoDaddy", "squareup.com": "Square", "webflow.com": "Webflow",
+  "shopify.com": "Shopify", "mailchimp.com": "Mailchimp", "blogger.com": "Blogger", "framer.com": "Framer",
   "netlify.com": "Netlify", "vercel.com": "Vercel", "github.com": "GitHub", "cloudflare.com": "Cloudflare", "canva.com": "Canva" };
 const C_BUILDER_SERVICE = /(^|\.)(login|logon|signin|signup|sso|auth|id|account|accounts|my|app|apps|admin|dashboard|manage|support|help|docs|status|api|public-api|subscribe|en|blog|store|shop|secure|wordpress)$/;
 // A builder address keeps its path (sites.google.com/view/yourorg, yourorg.wixsite.com/home): without it the check
@@ -142,8 +143,14 @@ export function cleanEntry(v) {
   // The builder's own website (squarespace.com, www.wordpress.com/pricing) is never anyone's site: a customer's site is a
   // name under it (second review 14, Jared 12-09-2026).
   else if (!flag && C_BUILDER.has(domain) && (host === domain || host === "www." + domain)) return { website: host, domain, flag: "builderhome", builder: C_BUILDER_NAMES[domain] || "" };
-  // A builder company's own domain where no customer sites live (wix.com, godaddy.com): the same.
-  else if (!flag && C_BUILDER_HOME_NAMES[domain]) return { website: host, domain, flag: "builderhome", builder: C_BUILDER_HOME_NAMES[domain] };
+  // A builder company's own domain (wix.com, godaddy.com): its home page and its service pages (help, sign-in) are the
+  // company's; any other address under it (an old Square store page, an old Wix address) is treated as a builder
+  // address, so a real customer site is never turned away (Jared, 12-09-2026).
+  else if (!flag && C_BUILDER_HOME_NAMES[domain]) {
+    const sub = host.startsWith("www.") ? host.slice(4) : host, label = sub === domain ? "" : sub.slice(0, -domain.length - 1), p = entryPath(raw);
+    if ((!label && !p) || (label && C_BUILDER_SERVICE.test(label))) return { website: host, domain, flag: "builderhome", builder: C_BUILDER_HOME_NAMES[domain] };
+    return { website: host + p, domain, flag: "builder", builder: C_BUILDER_HOME_NAMES[domain] };
+  }
   else if (!flag && C_BUILDER.has(domain)) return { website: host + entryPath(raw), domain, flag: "builder", builder: builderName(host) };
   return { website: host, domain, flag };
 }
