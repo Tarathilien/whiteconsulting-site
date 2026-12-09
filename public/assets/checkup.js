@@ -8,8 +8,8 @@
   var input = document.getElementById("site"), go = document.getElementById("fc-go"), tsBox = document.getElementById("fc-ts");
   if (!form || !out || !input) return;
   var token = "", widget = null, busy = false;
-  // Where the visitor came from (web, card, day90, decline), passed on to Stripe for the sign-up alert.
-  var SOURCE = (function () { try { var v = new URLSearchParams(location.search).get("s") || ""; return /^(card|day90|decline)$/.test(v) ? v : ""; } catch (e) { return ""; } })();
+  // Where the visitor came from (web, card, day90, decline, assess, services, footer), passed on to Stripe for the sign-up alert.
+  var SOURCE = (function () { try { var v = new URLSearchParams(location.search).get("s") || ""; return /^(card|day90|decline|assess|services|footer)$/.test(v) ? v : ""; } catch (e) { return ""; } })();
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function mdy(iso) { var d = String(iso || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(5, 7) + "-" + d.slice(8, 10) + "-" + d.slice(0, 4) : ""; }
@@ -33,6 +33,17 @@
     });
   }
   input.addEventListener("focus", function () { if (widget === null) renderTs(); }, { once: true });
+
+  // T183: the sample month beside the form is always open on wide screens and folded on phones.
+  var sample = document.getElementById("fc-sample");
+  if (sample && window.matchMedia && window.matchMedia("(min-width: 901px)").matches) sample.open = true;
+
+  // T183 (D139 item 3): every result also points to the free assessment, which sees what a public check can't.
+  var ASSESS = "/?src=checkup#journey-section";
+  var BRIDGE_NOT_READY = ' Not ready for that? My <a href="' + ASSESS + '">free 8-minute assessment</a> shows where else you stand.';
+  function bridge() {
+    return '<p class="fine fc-bridge">This check only sees what\'s public. For backups, accounts and AI use, take my <a href="' + ASSESS + '">free 8-minute assessment</a>.</p>';
+  }
 
   // ok: true (OK), false (Look at this) or "unk" (Not checked, as in the checkup emails): a part that couldn't be
   // finished is never labeled OK (second review follow-up 12-09-2026).
@@ -100,7 +111,7 @@
           // Second review 7 and 11 (wording pending Jared's OK): no sign-up from here for this address.
           ? '<p style="margin-top:16px">I can\'t start a checkup for this address from here. Email me at <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a> and I\'ll take a look.</p>'
           : '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:16px 0 0"><input type="checkbox" id="fc-only" style="width:auto;margin-top:5px"> I understand my checkup will cover my website only.</label>' +
-            startBtn(r.website, true)) + "</div>";
+            startBtn(r.website, true)) + bridge() + "</div>";
       var only = document.getElementById("fc-only"), start = document.getElementById("fc-start");
       // The link has no address until the box is ticked, so it can't be followed by keyboard either (second review 8).
       if (only && start) only.addEventListener("change", function () {
@@ -121,11 +132,11 @@
     var partial = rows.some(function (x) { return x.unk; });
     var head = n ? esc(r.website) + ": " + n + (n === 1 ? " thing" : " things") + " to look at"
       : esc(r.website) + (partial ? ": nothing needs your attention" : ": all clear today");
-    var fine = n ? "The Monthly Tech Checkup reminds you before a renewal and tells you when a fix shows up. Want help fixing these? My <a href=\"/services/\">Business Health Check</a> covers them."
+    var fine = n ? "The Monthly Tech Checkup reminds you before a renewal and tells you when a fix shows up. Want help fixing these? My <a href=\"/services/\">Business Health Check</a> covers them." + BRIDGE_NOT_READY
       : "The Monthly Tech Checkup also watches for look-alike addresses, out-of-date website software and broken links, and tells you when anything changes.";
     // A builder address that forwards to the organization's own domain: that domain was checked (pending Jared's OK).
     var from = r.from ? "<p>" + esc(r.from) + " forwards to " + esc(r.website) + ", so I checked " + esc(r.website) + ".</p>" : "";
-    out.innerHTML = '<div class="res"><h3>' + head + "</h3>" + from + rows.map(function (x) { return x.html; }).join("") + '<p class="fine">' + fine + "</p>" + startBtn(r.website, false) + "</div>";
+    out.innerHTML = '<div class="res"><h3>' + head + "</h3>" + from + rows.map(function (x) { return x.html; }).join("") + '<p class="fine">' + fine + "</p>" + startBtn(r.website, false) + (n ? "" : bridge()) + "</div>";
   }
   function fail(msg) { out.innerHTML = '<div class="flag"><p style="margin:0">' + esc(msg) + "</p></div>"; }
 
