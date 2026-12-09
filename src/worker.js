@@ -108,6 +108,12 @@ export default {
     if (url.pathname === "/checks/links") {
       return checksLinks(request, env);
     }
+    if (url.pathname === "/checkup/record") {
+      return checkupRecord(request, env, url);
+    }
+    if (url.pathname === "/checkup/renew.ics") {
+      return renewCalendar(url);
+    }
     if (url.pathname === "/manage") {
       return manage(request, url);
     }
@@ -1158,6 +1164,72 @@ async function checksRun(request, env) {
   // profile: true asks for the T176 profile lines (welcome and monthly runs only, to keep daily runs light).
   const result = await runChecks(sub, undefined, undefined, { certKey: env.CERTSPOTTER_KEY, profile: body.profile === true });
   return jsonOut(result, 200);
+}
+
+// /checkup/renew.ics (GET, T176): a calendar file for a domain renewal, linked from the monthly email's board box.
+// d = the domain, t = yyyy-MM-dd. One all-day event, "Renew <domain>", with a reminder 30 days before. Nothing is stored.
+const RENEW_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}\.[a-z]{2,63}$/;
+function renewCalendar(url) {
+  const d = String(url.searchParams.get("d") || "").toLowerCase();
+  const t = String(url.searchParams.get("t") || "");
+  if (!RENEW_DOMAIN_RE.test(d) || !/^\d{4}-\d{2}-\d{2}$/.test(t) || isNaN(Date.parse(t + "T00:00:00Z"))) {
+    return new Response("Not available", { status: 404, headers: COMMON_HEADERS });
+  }
+  const day = t.replace(/-/g, "");
+  const next = new Date(Date.parse(t + "T00:00:00Z") + 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Jared White Consulting//Monthly Tech Checkup//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VEVENT", "UID:renew-" + d + "-" + day + "@whiteconsulting.org", "DTSTAMP:" + stamp, "DTSTART;VALUE=DATE:" + day, "DTEND;VALUE=DATE:" + next,
+    "SUMMARY:Renew " + d,
+    "DESCRIPTION:Your domain " + d + " is registered through this date. Check that auto-renew is on and the card on file is current.",
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Renew " + d + " in 30 days", "TRIGGER:-P30D", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  return new Response(ics, { status: 200, headers: Object.assign({}, COMMON_HEADERS, {
+    "content-type": "text/calendar; charset=utf-8", "content-disposition": 'attachment; filename="renew-' + d + '.ics"', "cache-control": "no-store" }) });
+}
+
+// /checkup/record (GET, T176): a subscriber's printable 12-month record, linked from the monthly email's board box.
+// s = the subscriber ID, k = the first 32 hex characters of HMAC-SHA256(T114_SECRET, "record|" + s), made by the T114 script
+// (CheckupMore.gs c4RecordUrl_). The data comes from the T114 web app (action "record"); the page is hidden from search engines.
+const RECORD_ID_RE = /^MC-(TEST-)?\d{3,}$/;
+function recordShell(title, inner) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<script src="/geo.js"></script><script src="/assets/sky.js?v=5"></script><title>${esc(title)} | Jared White Consulting</title>
+<link rel="icon" type="image/png" href="/assets/img/favicon.png"><link rel="stylesheet" href="/assets/site.css?v=45">
+<style>.rec{width:100%;border-collapse:collapse;font-size:15px}.rec th,.rec td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}.rec th{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}@media print{.nav,footer,.noprint,.skip{display:none}}</style>
+</head><body><a class="skip" href="#main">Skip to content</a>
+<header class="nav"><div class="wrap"><a class="brand" href="/"><img src="/assets/img/logo.png" alt="" width="34" height="27"><span>Jared White Consulting</span></a></div></header>
+<main id="main">${inner}</main>
+<footer><div class="wrap"><div><b style="color:#EAEEF5">Jared White Consulting</b><br>Northeast Arkansas<br>&copy; 2026 Jared White Consulting</div>
+<div><a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a></div><div><a href="/privacy/">Privacy</a></div></div></footer>
+<script src="/assets/site.js?v=5"></script><script src="/assets/record.js?v=1"></script></body></html>`;
+}
+function recordPageHtml(data) {
+  const rows = (list, cols) => list.map((r) => "<tr>" + cols.map((c) => "<td>" + esc(String(r[c] === undefined ? "" : r[c])) + "</td>").join("") + "</tr>").join("");
+  return recordShell("Monthly Tech Checkup record",
+    `<div class="page-hero"><div class="wrap"><div class="eyebrow">Monthly Tech Checkup record</div><h1 style="font-size:clamp(30px,5vw,48px)">${esc(data.org)}</h1>` +
+    `<p class="lede">${esc(data.domain)} &middot; checked daily since ${esc(data.since)} &middot; record as of ${esc(data.asOf)}</p>` +
+    `<div class="btns noprint" style="margin-top:18px"><button type="button" class="btn" data-print>Print this record</button></div></div></div>` +
+    `<section><div class="wrap narrow"><h2 style="font-size:26px">Checks by month</h2><table class="rec"><tr><th>Month</th><th>Checks</th><th>Problems found</th><th>Fixed</th></tr>` +
+    rows(data.months || [], ["month", "checks", "found", "fixed"]) + `</table>` +
+    ((data.events || []).length ? `<h2 style="font-size:26px;margin-top:40px">What happened</h2><table class="rec"><tr><th>Date</th><th>Event</th></tr>` + rows(data.events, ["date", "text"]) + `</table>` : "") +
+    `<p class="fine" style="margin-top:22px">Prepared by Jared White Consulting from automated checks of public records about ${esc(data.domain)}. It shows what the Monthly Tech Checkup found and sent. It is not a security audit or a compliance review.</p>` +
+    `</div></section>`);
+}
+async function checkupRecord(request, env, url) {
+  // The site's own stylesheet, fonts and scripts (same origin); nothing else.
+  const out = (html, status) => new Response(html, { status, headers: Object.assign({}, PAGE_HEADERS, {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }) });
+  const gone = () => out(recordShell("Record not available", `<section><div class="wrap narrow"><h1 style="font-size:32px">This link isn't working.</h1><p>Use the link in your latest monthly checkup email, or email <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p></div></section>`), 404);
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const s = String(url.searchParams.get("s") || ""), k = String(url.searchParams.get("k") || "");
+  if (!env.T114_SECRET || !RECORD_ID_RE.test(s) || !/^[0-9a-f]{32}$/.test(k)) return gone();
+  const want = (await hmacHex(env.T114_SECRET, `record|${s}`)).slice(0, 32);
+  if (!(await sameSecret(k, want))) return gone();
+  let data;
+  try { data = await callScript(T114_EXEC, { secret: env.T114_SECRET, action: "record", id: s }); } catch { data = null; }
+  if (!data || !data.ok) return out(recordShell("Record not available", `<section><div class="wrap narrow"><h1 style="font-size:32px">Please try again in a minute.</h1><p>Your record couldn't be loaded just now.</p></div></section>`), 503);
+  return out(recordPageHtml(data), 200);
 }
 
 // /checks/links (POST, server to server, T176): the T114 script sends { secret, links: [up to 15 same-site page links
