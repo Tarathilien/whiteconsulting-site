@@ -38,7 +38,7 @@ var WORDS = {
   addons: "Last stretch: the sensitive information you handle.",
   complete: "Your constellation is complete."
 };
-var SOURCES = ["site", "nfc", "outreach", "inperson"];
+var SOURCES = ["site", "nfc", "outreach", "inperson", "checkup"];   // checkup: the free check's link (T183)
 var INTAKE_IDS = ["I1", "I2", "I3", "I4", "I5"];
 
 var E = window.JWCA;

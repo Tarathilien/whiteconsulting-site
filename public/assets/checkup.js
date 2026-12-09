@@ -148,7 +148,7 @@
     if (!token) { renderTs(); fail("Please finish the quick robot check first."); return; }
     busy = true; go.setAttribute("aria-busy", "true"); go.textContent = "Checking...";
     out.innerHTML = "";
-    fetch("/checks/free", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ website: site, token: token }) })
+    fetch("/checks/free", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ website: site, token: token, source: SOURCE || "web" }) })
       .then(function (res) { return res.json().catch(function () { return { error: "server" }; }); })
       .then(function (r) {
         if (r && r.kind) show(r);

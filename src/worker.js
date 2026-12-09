@@ -1,6 +1,6 @@
 // whiteconsulting.org site Worker.
 // Static files are served from ./public. The Worker runs first only for
-// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/run, /checks/links, /manage and /restart
+// /sample, /sample/*, /geo.js, /plan, /email, /pay, /pay/*, /stripe/webhook, /checks/run, /checks/links, /checks/counts, /manage and /restart
 // (see run_worker_first in wrangler.jsonc).
 //
 // /plan: the weekly progress email's pages (T114): the client's list, each gap
@@ -98,6 +98,9 @@ export default {
     }
     if (url.pathname === "/checks/free") {
       return checksFree(request, env);
+    }
+    if (url.pathname === "/checks/counts") {
+      return checksCounts(request, env);   // T183
     }
     if (url.pathname === "/checkup/fix") {
       return checkupFix(request, env, url);
@@ -218,7 +221,7 @@ const ASSESS_EXEC = "https://script.google.com/macros/s/AKfycbzaZ44SzpouYKMK28GG
 const SCRIPT_TIMEOUT_MS = 25000;
 const MAX_FORM_BYTES = 2000;
 const STATUSES = ["Not started", "In progress", "Done"];
-const LINK_KINDS = new Set(["unsub", "reply", "scope"]);
+const LINK_KINDS = new Set(["unsub", "reply", "scope", "decline"]);   // decline: T183, D139 item 2
 
 const PAGE_HEADERS = {
   "Content-Type": "text/html; charset=utf-8",
@@ -1181,9 +1184,10 @@ async function checksRun(request, env) {
 // The Monthly Tech Checkup Payment Link. T175 replaces it with the new link that requires the terms checkbox and
 // stops at 25 sign-ups (D131); /checkup is not linked anywhere until then.
 const CHECKUP_LINK = "https://buy.stripe.com/6oUaEZ3AR9xua9Q1Hi1VK06";   // plink_1UkldsPLMOXVqpEFIRKpF1ef: terms checkbox, cap of 25 (T175, 12-09-2026)
-const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
+const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline", "assess", "services", "footer"]);   // T183 added the last three
 const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
 const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
+const FREE_SOURCE_TTL = 864000;  // seconds: the per-source totals (numbers only, T183) are kept ten days for the weekly digest
 
 // The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only, at
 // most 200): "<source>__<host with dots as underscores>", then "__p<the path as hex>" for a site-builder address with a
@@ -1200,7 +1204,7 @@ export function checkupRef(source, website, builder) {
 }
 export function parseCheckupRef(ref) {
   // A host never has two dots in a row, so "__" only separates the parts.
-  const m = String(ref || "").match(/^(web|card|day90|decline)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(?:__p((?:[0-9a-f]{2}){1,99}))?(__b)?$/);
+  const m = String(ref || "").match(/^(web|card|day90|decline|assess|services|footer)__([a-z0-9-]+(?:_[a-z0-9-]+)*)(?:__p((?:[0-9a-f]{2}){1,99}))?(__b)?$/);
   if (!m || m[2].length > 253) return null;
   let path = "";
   if (m[3]) {
@@ -1238,6 +1242,38 @@ async function turnstileOk(env, token, ip) {
   } catch { return false; }
 }
 
+/** Adds 1 to today's count for one source in a single JSON key per day (a lost count never blocks a check). */
+async function bumpSource(env, day, source) {
+  const key = "freesrc:" + day;
+  try {
+    let o = {};
+    try { o = JSON.parse((await env.COUNTS.get(key)) || "{}") || {}; } catch { o = {}; }
+    o[source] = (parseInt(o[source], 10) || 0) + 1;
+    await env.COUNTS.put(key, JSON.stringify(o), { expirationTtl: FREE_SOURCE_TTL });
+  } catch { /* nothing */ }
+}
+
+/**
+ * /checks/counts (POST, the shared T114_SECRET; T183): { secret, days } returns { counts: { "YYYY-MM-DD": { source: n } } }
+ * for up to the last 9 days, read by the T114 script for the Wednesday digest. Totals only; nothing about a visitor.
+ */
+async function checksCounts(request, env) {
+  const out = (obj, status) => new Response(JSON.stringify(obj), { status, headers: Object.assign({}, COMMON_HEADERS, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }) });
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: COMMON_HEADERS });
+  const text = await request.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = null; }
+  if (!body || !env.T114_SECRET || typeof body.secret !== "string" || !(await sameSecret(body.secret, env.T114_SECRET))) return out({ error: "forbidden" }, 403);
+  const n = Math.max(1, Math.min(9, parseInt(body.days, 10) || 7));
+  const counts = {};
+  const today = centralDate();
+  for (let i = 0; i < n; i++) {
+    const d = new Date(Date.parse(today + "T12:00:00Z") - i * 86400000).toISOString().slice(0, 10);
+    try { counts[d] = JSON.parse((await env.COUNTS.get("freesrc:" + d)) || "{}") || {}; } catch { counts[d] = {}; }
+  }
+  return out({ counts }, 200);
+}
+
 async function counted(env, key) {
   try { return parseInt((await env.COUNTS.get(key)) || "0", 10) || 0; } catch { return 0; }
 }
@@ -1266,6 +1302,8 @@ async function checksFree(request, env) {
   // The day's counts are deleted after two days (T175: the /privacy sentence says so).
   await bump(env, all, FREE_COUNT_TTL);
   await bump(env, who, FREE_COUNT_TTL);
+  // T183: one total per day and source (where the visitor came from), so the digest can say what brings people here.
+  await bumpSource(env, day, CHECKUP_SOURCES.has(body.source) ? body.source : "web");
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
   if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
