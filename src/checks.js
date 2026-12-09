@@ -90,12 +90,13 @@ const C_BUILDER_OWN = new Set(["wix.com", "wixsite.com", "wixstudio.io", "wixstu
   "myshopify.com", "shopify.com", "jimdosite.com", "jimdo.com", "mailchimpsites.com", "mailchimp.com", "blogspot.com", "blogger.com",
   "framer.website", "framer.com", "netlify.app", "netlify.com", "vercel.app", "vercel.com", "github.io", "github.com", "pages.dev",
   "cloudflare.com", "canva.site", "canva.com", "google.com"]);
+const C_BUILDER_SERVICE = /(^|\.)(login|logon|signin|signup|sso|auth|id|account|accounts|my|app|apps|admin|dashboard|manage|support|help|docs|status|api|public-api|subscribe|en|blog|store|shop|secure|wordpress)$/;
 // A builder address keeps its path (sites.google.com/view/yourorg, yourorg.wixsite.com/home): without it the check
 // would look at the builder's own site (go-live review 12-09-2026).
 const C_PATH_RE = /^\/[A-Za-z0-9._~%\/-]{1,99}$/;
 function entryPath(raw) {
   const m = String(raw).replace(/^[a-z]+:\/\//i, "").match(/^[^\/?#]*(\/[^?#]*)?/);
-  const p = ((m && m[1]) || "").replace(/\/+$/, "");
+  const p = ((m && m[1]) || "").replace(/[.,;:!]+$/, "").replace(/\/+$/, "");   // a sentence's own period isn't part of the address (second review 14)
   return C_PATH_RE.test(p) ? p : "";
 }
 export function builderName(host) {
@@ -338,7 +339,8 @@ function builderLanding(out, res, url, host) {
   const base = baseDomain(lands.replace(/^www\./, ""));
   // Moved to another site on a builder (madquick9.wixsite.com/church to simplehyped.wixstudio.com/church, builder
   // accuracy run 12-09-2026): it loads there, and that is still the builder's address, not a domain of their own.
-  if (C_BUILDER.has(base) && lands !== base && !lands.startsWith("www.")) return;
+  // A builder's own service names (sign-in, account, help pages) are the builder's pages, not a customer's site (second review 10).
+  if (C_BUILDER.has(base) && lands !== base && !lands.startsWith("www.") && !C_BUILDER_SERVICE.test(lands.slice(0, -base.length - 1))) return;
   if (C_BUILDER_OWN.has(base)) { out.up = null; out.elsewhere = lands; return; }
   out.forwardsTo = lands.replace(/^www\./, "");
 }
@@ -371,7 +373,9 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   // https doesn't answer at all, but the plain address loads: browsers warn before opening it (Chrome 154, October
   // 2026, asks before any public site without HTTPS), so it is the security warning, not a site that is down
   // (accuracy run 12-08-2026).
-  if (out.up === false && out.httpStatus === undefined && /^https:/i.test(url)) {
+  // A builder address always answers on https, so a failed secure fetch is never retried on plain http, where the
+  // builder rules would be skipped (second review 9).
+  if (out.up === false && out.httpStatus === undefined && /^https:/i.test(url) && !opts.builder) {
     const ctl2 = new AbortController();
     const t2 = setTimeout(() => ctl2.abort(), C_TIMEOUT_MS);
     try {

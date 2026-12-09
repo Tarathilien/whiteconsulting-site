@@ -34,8 +34,11 @@
   }
   input.addEventListener("focus", function () { if (widget === null) renderTs(); }, { once: true });
 
+  // ok: true (OK), false (Look at this) or "unk" (Not checked, as in the checkup emails): a part that couldn't be
+  // finished is never labeled OK (second review follow-up 12-09-2026).
   function row(name, ok, text) {
-    return '<div class="ck"><div class="nm">' + esc(name) + '</div><div><span class="st ' + (ok ? "ok" : "look") + '">' + (ok ? "OK" : "Look at this") + "</span><br>" + esc(text) + "</div></div>";
+    var cls = ok === "unk" ? "info" : ok ? "ok" : "look", label = ok === "unk" ? "Not checked" : ok ? "OK" : "Look at this";
+    return '<div class="ck"><div class="nm">' + esc(name) + '</div><div><span class="st ' + cls + '">' + label + "</span><br>" + esc(text) + "</div></div>";
   }
   var DOMAIN_ROWS = {
     DOMAIN_LAPSED: "Your domain registration has lapsed.",
@@ -49,7 +52,7 @@
     DKIM_MISSING: "Your email isn't signed with your own domain, so other email systems can't confirm your messages really came from you."
   };
   function domainRow(it) {
-    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Domain", "unk", "I couldn't finish this part of the check today.") };
     var probs = it.problems || [];
     var soon = it.daysLeft !== null && it.daysLeft !== undefined && it.daysLeft >= 0 && it.daysLeft < 60;
     if (probs.indexOf("DOMAIN_EXPIRING") >= 0 || (soon && it.expires)) {
@@ -59,11 +62,11 @@
     var texts = probs.map(function (c) { return DOMAIN_ROWS[c]; }).filter(Boolean);
     if (texts.length) return { ok: false, html: row("Domain", false, texts.join(" ")) };
     // "Locked" only when the registry said so (go-live review 12-09-2026: unknown locks were stated as locked).
-    if (!it.expires) return { ok: true, unk: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
+    if (!it.expires) return { ok: true, unk: true, html: row("Domain", "unk", "I couldn't finish this part of the check today.") };
     return { ok: true, html: row("Domain", true, "Renews " + mdy(it.expires) + (it.locked === true ? " and is locked, so no one can move it without you." : ".")) };
   }
   function emailRow(it, domain) {
-    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Email security", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Email security", "unk", "I couldn't finish this part of the check today.") };
     if (it.status === "notused") return { ok: true, html: row("Email security", true, domain + " doesn't receive email, so there's nothing to check here.") };
     var texts = (it.problems || []).map(function (c) { return EMAIL_ROWS[c]; }).filter(Boolean);
     if (texts.length) return { ok: false, html: row("Email security", false, texts.join(" ")) };
@@ -71,15 +74,16 @@
       " in place. These records make it harder for scammers to send email that looks like it came from you.") };
   }
   function siteRow(it, site) {
-    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Website", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Website", "unk", "I couldn't finish this part of the check today.") };
     var p = it.problems || [];
     if (p.indexOf("SITE_DOWN") >= 0) return { ok: false, html: row("Website", false, site + " didn't load just now.") };
     if (p.indexOf("CERT_INVALID") >= 0) return { ok: false, html: row("Website", false, "Browsers are showing visitors a security warning on your website.") };
     return { ok: true, html: row("Website", true, "It loads, and its secure connection works.") };
   }
   function startBtn(site, builder) {
-    return '<div class="btns"><a class="btn" id="fc-start" href="/pay/checkup?w=' + encodeURIComponent(site) + (builder ? "&amp;b=1" : "") + (SOURCE ? "&amp;s=" + SOURCE : "") + '"' +
-      (builder ? ' aria-disabled="true"' : "") + ">Keep an eye on " + (builder ? "it" : esc(site)) + " for $20 a month</a></div>";
+    var href = "/pay/checkup?w=" + encodeURIComponent(site) + (builder ? "&amp;b=1" : "") + (SOURCE ? "&amp;s=" + SOURCE : "");
+    return '<div class="btns"><a class="btn" id="fc-start" ' + (builder ? 'data-href="' + href + '" aria-disabled="true"' : 'href="' + href + '"') +
+      ">Keep an eye on " + (builder ? "it" : esc(site)) + " for $20 a month</a></div>";
   }
 
   function show(r) {
@@ -92,10 +96,17 @@
         "The domain, email security and look-alike checks need a domain your organization owns, such as yourorg.org, so they won't be part of your checkup.</p>" + sr.html +
         '<div class="flag"><p style="margin:0"><b>Want a domain of your own?</b> It stays yours if you ever change website builders, it lets you use email addresses at your own name, and your checkup could then cover all of its checks. ' +
         'Most website builders let you connect one, sometimes only on a paid plan. If you\'d like help, email me at <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a>.</p></div>' +
-        '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:16px 0 0"><input type="checkbox" id="fc-only" style="width:auto;margin-top:5px"> I understand my checkup will cover my website only.</label>' +
-        startBtn(r.website, true) + "</div>";
+        (r.canStart === false
+          // Second review 7 and 11 (wording pending Jared's OK): no sign-up from here for this address.
+          ? '<p style="margin-top:16px">I can\'t start a checkup for this address from here. Email me at <a href="mailto:jared@whiteconsulting.org">jared@whiteconsulting.org</a> and I\'ll take a look.</p>'
+          : '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:16px 0 0"><input type="checkbox" id="fc-only" style="width:auto;margin-top:5px"> I understand my checkup will cover my website only.</label>' +
+            startBtn(r.website, true)) + "</div>";
       var only = document.getElementById("fc-only"), start = document.getElementById("fc-start");
-      if (only && start) only.addEventListener("change", function () { if (only.checked) start.removeAttribute("aria-disabled"); else start.setAttribute("aria-disabled", "true"); });
+      // The link has no address until the box is ticked, so it can't be followed by keyboard either (second review 8).
+      if (only && start) only.addEventListener("change", function () {
+        if (only.checked) { start.setAttribute("href", start.getAttribute("data-href")); start.removeAttribute("aria-disabled"); }
+        else { start.removeAttribute("href"); start.setAttribute("aria-disabled", "true"); }
+      });
       return;
     }
     if (r.kind === "social" || r.kind === "email" || r.kind === "invalid") {

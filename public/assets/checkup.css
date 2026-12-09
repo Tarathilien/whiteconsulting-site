@@ -14,8 +14,10 @@
 .st{display:inline-block;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border-radius:999px;padding:2px 9px;margin-bottom:4px}
 .st.ok{background:rgba(95,179,138,.16);color:#7fd1a8}
 .st.look{background:rgba(240,162,74,.16);color:#f0b46a}
+.st.info{background:rgba(160,170,190,.18);color:#c3cad8}
 html[data-theme=light] .st.ok{background:#e3f2e9;color:#1f6b45}
 html[data-theme=light] .st.look{background:#fbe9d3;color:#8a4b0c}
+html[data-theme=light] .st.info{background:#e9ecf1;color:#4a5566}
 @media(max-width:560px){.ck{grid-template-columns:1fr}}
 .flag{margin-top:22px;border-left:4px solid var(--gold);padding:12px 16px;background:var(--bg2);border-radius:8px}
 .res .btns{margin-top:18px}

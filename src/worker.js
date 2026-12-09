@@ -1044,7 +1044,8 @@ async function stripeWebhook(request, env) {
 
 const STRIPE_API = "https://api.stripe.com/v1";
 const RESTART_TIMEOUT_MS = 8000;
-const RESTART_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}$/;   // the Domain cell as the records sheet keeps it (cleaned, lowercase)
+// The Domain cell as the records sheet keeps it (cleaned, host lowercase); a builder address keeps its path (second review 3).
+const RESTART_DOMAIN_RE = /^[a-z0-9][a-z0-9.-]{0,252}(\/[A-Za-z0-9._~%\/-]{1,99})?$/;
 
 async function hmacHex(secret, text) {
   const enc = new TextEncoder();
@@ -1056,7 +1057,7 @@ async function hmacHex(secret, text) {
 /** The link's fields, or null when they are malformed or not signed by the T114 script. */
 async function restartLink(params, env) {
   const s = String(params.get("s") || ""), m = String(params.get("m") || ""), d = String(params.get("d") || ""), k = String(params.get("k") || "");
-  if (!/^sub_[A-Za-z0-9_]{6,200}$/.test(s) || (m !== "l" && m !== "t") || !RESTART_DOMAIN_RE.test(d) || d.length > 253 || !/^[0-9a-f]{32}$/.test(k)) return null;
+  if (!/^sub_[A-Za-z0-9_]{6,200}$/.test(s) || (m !== "l" && m !== "t") || !RESTART_DOMAIN_RE.test(d) || d.length > 360 || !/^[0-9a-f]{32}$/.test(k)) return null;
   if (!env.T114_SECRET) return null;
   const want = (await hmacHex(env.T114_SECRET, `restart|${s}|${m}|${d}`)).slice(0, 32);
   return (await sameSecret(k, want)) ? { s, m, d, k } : null;
@@ -1288,9 +1289,12 @@ async function checksFree(request, env) {
   const pick = (it) => it ? { status: it.status, problems: it.problems || [], expires: it.expires || "", daysLeft: it.daysLeft === undefined ? null : it.daysLeft,
     locked: it.locked === undefined ? null : it.locked, dkim: it.dkim || "" } : null;
   const isBuilder = !from && e.flag === "builder";
+  // A builder address whose website couldn't be checked would never get an email, and one too long for the sign-up
+  // reference can't reach Stripe: no Start button for either (second review 7 and 11).
+  const canStart = !isBuilder || (r.items.website && r.items.website.status !== "unknown" && !!checkupRef("web", e.website, true));
   return out(Object.assign({ kind: isBuilder ? "builder" : "ok", website: r.website || e.website, domain: r.domain,
     items: { domain: pick(r.items.domain), email: pick(r.items.email), website: pick(r.items.website) } },
-    isBuilder ? { builder: r.builder || e.builder || "" } : {}, from ? { from } : {}), 200);
+    isBuilder ? { builder: r.builder || e.builder || "", canStart } : {}, from ? { from } : {}), 200);
 }
 
 /**
