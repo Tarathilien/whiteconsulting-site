@@ -49,7 +49,7 @@
     DKIM_MISSING: "Your email isn't signed with your own domain, so other email systems can't confirm your messages really came from you."
   };
   function domainRow(it) {
-    if (!it || it.status === "unknown") return { ok: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
     var probs = it.problems || [];
     var soon = it.daysLeft !== null && it.daysLeft !== undefined && it.daysLeft >= 0 && it.daysLeft < 60;
     if (probs.indexOf("DOMAIN_EXPIRING") >= 0 || (soon && it.expires)) {
@@ -59,11 +59,11 @@
     var texts = probs.map(function (c) { return DOMAIN_ROWS[c]; }).filter(Boolean);
     if (texts.length) return { ok: false, html: row("Domain", false, texts.join(" ")) };
     // "Locked" only when the registry said so (go-live review 12-09-2026: unknown locks were stated as locked).
-    if (!it.expires) return { ok: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
+    if (!it.expires) return { ok: true, unk: true, html: row("Domain", true, "I couldn't finish this part of the check today.") };
     return { ok: true, html: row("Domain", true, "Renews " + mdy(it.expires) + (it.locked === true ? " and is locked, so no one can move it without you." : ".")) };
   }
   function emailRow(it, domain) {
-    if (!it || it.status === "unknown") return { ok: true, html: row("Email security", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Email security", true, "I couldn't finish this part of the check today.") };
     if (it.status === "notused") return { ok: true, html: row("Email security", true, domain + " doesn't receive email, so there's nothing to check here.") };
     var texts = (it.problems || []).map(function (c) { return EMAIL_ROWS[c]; }).filter(Boolean);
     if (texts.length) return { ok: false, html: row("Email security", false, texts.join(" ")) };
@@ -71,7 +71,7 @@
       " in place. These records make it harder for scammers to send email that looks like it came from you.") };
   }
   function siteRow(it, site) {
-    if (!it || it.status === "unknown") return { ok: true, html: row("Website", true, "I couldn't finish this part of the check today.") };
+    if (!it || it.status === "unknown") return { ok: true, unk: true, html: row("Website", true, "I couldn't finish this part of the check today.") };
     var p = it.problems || [];
     if (p.indexOf("SITE_DOWN") >= 0) return { ok: false, html: row("Website", false, site + " didn't load just now.") };
     if (p.indexOf("CERT_INVALID") >= 0) return { ok: false, html: row("Website", false, "Browsers are showing visitors a security warning on your website.") };
@@ -92,7 +92,10 @@
     }
     var rows = [domainRow(r.items.domain), emailRow(r.items.email, r.domain), siteRow(r.items.website, r.website)];
     var n = rows.filter(function (x) { return !x.ok; }).length;
-    var head = n ? esc(r.website) + ": " + n + (n === 1 ? " thing" : " things") + " to look at" : esc(r.website) + ": all clear today";
+    // D134 item 9 (12-09-2026): a part that couldn't be finished means the heading never says "all clear".
+    var partial = rows.some(function (x) { return x.unk; });
+    var head = n ? esc(r.website) + ": " + n + (n === 1 ? " thing" : " things") + " to look at"
+      : esc(r.website) + (partial ? ": nothing needs your attention" : ": all clear today");
     var fine = n ? "The Monthly Tech Checkup reminds you before a renewal and tells you when a fix shows up. Want help fixing these? My <a href=\"/services/\">Business Health Check</a> covers them."
       : "The Monthly Tech Checkup also watches for look-alike addresses, out-of-date website software and broken links, and tells you when anything changes.";
     out.innerHTML = '<div class="res"><h3>' + head + "</h3>" + rows.map(function (x) { return x.html; }).join("") + '<p class="fine">' + fine + "</p>" + startBtn(r.website, false) + "</div>";
