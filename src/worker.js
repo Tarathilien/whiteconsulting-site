@@ -198,10 +198,10 @@ async function appIsUp(target) {
   }
 }
 
-async function bump(env, key) {
+async function bump(env, key, ttl) {
   try {
     const now = parseInt((await env.COUNTS.get(key)) || "0", 10) || 0;
-    await env.COUNTS.put(key, String(now + 1));
+    await env.COUNTS.put(key, String(now + 1), ttl ? { expirationTtl: ttl } : undefined);
   } catch {
     // A lost count never blocks the visit.
   }
@@ -1188,6 +1188,7 @@ async function checksRun(request, env) {
 const CHECKUP_LINK = "https://buy.stripe.com/3cIbJ3dbr7pmbdU1Hi1VK05";
 const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
 const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
+const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
 
 // The confirmed website travels to Stripe as client_reference_id (letters, digits, dashes and underscores only):
 // "<source>__<host with dots as underscores>" plus "__b" when a site-builder address was ticked "our only website".
@@ -1255,8 +1256,9 @@ async function checksFree(request, env) {
   const all = "free:" + day + ":all";
   if ((await counted(env, all)) >= FREE_PER_DAY) return out({ error: "busy" }, 429);
   if ((await counted(env, who)) >= FREE_PER_VISITOR) return out({ error: "limit" }, 429);
-  await bump(env, all);
-  await bump(env, who);
+  // The day's counts are deleted after two days (T175: the /privacy sentence says so).
+  await bump(env, all, FREE_COUNT_TTL);
+  await bump(env, who, FREE_COUNT_TTL);
   const e = cleanEntry(body.website.slice(0, 300));
   if (e.flag === "invalid" || !e.website) return out({ kind: "invalid" }, 200);
   if (e.flag === "email" || e.flag === "social") return out({ kind: e.flag, website: e.website }, 200);
