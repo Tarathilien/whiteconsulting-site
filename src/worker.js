@@ -1186,7 +1186,7 @@ async function checksRun(request, env) {
 
 // The Monthly Tech Checkup Payment Link. T175 replaces it with the new link that requires the terms checkbox and
 // stops at 25 sign-ups (D131); /checkup is not linked anywhere until then.
-const CHECKUP_LINK = "https://buy.stripe.com/3cIbJ3dbr7pmbdU1Hi1VK05";
+const CHECKUP_LINK = "https://buy.stripe.com/6oUaEZ3AR9xua9Q1Hi1VK06";   // plink_1UkldsPLMOXVqpEFIRKpF1ef: terms checkbox, cap of 25 (T175, 12-09-2026)
 const CHECKUP_SOURCES = new Set(["web", "card", "day90", "decline"]);
 const FREE_PER_VISITOR = 5, FREE_PER_DAY = 300;
 const FREE_COUNT_TTL = 172800;   // seconds: the free check's daily counts are kept two days
