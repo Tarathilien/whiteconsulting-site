@@ -307,9 +307,21 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   } finally {
     clearTimeout(timer);
   }
+  // https doesn't answer at all, but the plain address loads: browsers warn before opening it (Chrome 154, October
+  // 2026, asks before any public site without HTTPS), so it is the security warning, not a site that is down
+  // (accuracy run 12-08-2026).
+  if (out.up === false && /^https:/i.test(url)) {
+    const ctl2 = new AbortController();
+    const t2 = setTimeout(() => ctl2.abort(), C_TIMEOUT_MS);
+    try {
+      const plain = await fetcher(url.replace(/^https:/i, "http:"), { redirect: "follow", signal: ctl2.signal, headers: { "user-agent": "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)" } });
+      if (plain.status < 500) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
+      try { if (plain.body && typeof plain.body.cancel === "function") plain.body.cancel(); } catch {}
+    } catch {} finally { clearTimeout(t2); }
+  }
   if (out.up === false) out.problems.push("SITE_DOWN");
 
-  if (/^https:/i.test(url)) {
+  if (/^https:/i.test(url) && !out.httpOnly) {
     const c = await certExpiry(host, fetcher, now, opts.certKey);
     if (c.keyRejected) out.certKey = "rejected";
     if (c.expires) {

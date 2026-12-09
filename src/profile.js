@@ -12,7 +12,7 @@
 // so one call stays under the free plan's 50.
 
 const P_TIMEOUT_MS = 10000;
-const P_MAX_BODY = 262144;          // read at most 256 KB of the home page
+const P_MAX_BODY = 1572864;         // read at most 1.5 MB of the home page (site builders put the footer past 300 KB; accuracy run 12-08-2026)
 const P_MAX_LINKS = 15;
 const P_SPF_LOOKUP_LIMIT = 10;      // RFC 7208: more than 10 DNS-querying terms makes SPF fail (permerror)
 const P_UA = "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)";
@@ -20,7 +20,7 @@ export const P_AI_AGENTS = ["gptbot", "claudebot", "anthropic-ai", "ccbot", "goo
 
 const DNS_HOSTS = [
   [/\.ns\.cloudflare\.com$/, "Cloudflare"], [/\.domaincontrol\.com$/, "GoDaddy"], [/\.registrar-servers\.com$/, "Namecheap"],
-  [/\.googledomains\.com$/, "Google Domains"], [/squarespacedns\.com$|\.squarespace\.com$/, "Squarespace"],
+  [/\.googledomains\.com$/, "Squarespace Domains"], [/squarespacedns\.com$|\.squarespace\.com$/, "Squarespace"],
   [/\.awsdns-\d+\./, "Amazon Route 53"], [/\.azure-dns\./, "Microsoft Azure"], [/\.wixdns\.net$/, "Wix"],
   [/\.nsone\.net$/, "NS1"], [/\.dnsimple\.com$/, "DNSimple"], [/\.bluehost\.com$/, "Bluehost"], [/\.hostgator\.com$/, "HostGator"],
   [/\.siteground\.net$/, "SiteGround"], [/\.dreamhost\.com$/, "DreamHost"], [/\.name-services\.com$/, "Enom"],
@@ -28,6 +28,7 @@ const DNS_HOSTS = [
   [/\.hover\.com$/, "Hover"], [/\.digitalocean\.com$/, "DigitalOcean"], [/\.vercel-dns\.com$/, "Vercel"],
   [/\.dnsmadeeasy\.com$/, "DNS Made Easy"], [/\.hostinger\.com$|\.dns-parking\.com$/, "Hostinger"], [/\.inmotionhosting\.com$/, "InMotion Hosting"],
   [/\.a2hosting\.com$/, "A2 Hosting"], [/\.squarespace-dns\.com$/, "Squarespace"], [/\.porkbun\.com$/, "Porkbun"],
+  [/\.nexcess\.net$/, "Nexcess"], [/\.afternic\.com$/, "Afternic"], [/\.wpengine\.com$/, "WP Engine"], [/\.kinsta\.cloud$/, "Kinsta"],
 ];
 const MAIL_HOSTS = [
   [/(^|\.)(google\.com|googlemail\.com)$/, "Google Workspace"], [/mail\.protection\.outlook\.com$/, "Microsoft 365"],
@@ -35,6 +36,7 @@ const MAIL_HOSTS = [
   [/\.privateemail\.com$/, "Namecheap email"], [/\.mimecast\.com$/, "Mimecast"], [/\.pphosted\.com$/, "Proofpoint"],
   [/\.barracudanetworks\.com$/, "Barracuda"], [/\.messagingengine\.com$/, "Fastmail"], [/\.icloud\.com$/, "iCloud Mail"],
   [/\.yahoodns\.net$/, "Yahoo Mail"], [/\.ionos\.(com|de)$|\.1and1\./, "IONOS email"], [/\.hostedemail\.com$/, "Tucows email"],
+  [/\.arsmtp\.com$/, "AppRiver email filtering"], [/\.emailsrvr\.com$/, "Rackspace email"],
 ];
 // Hosted builders keep their own software updated: the software line says so instead of naming a version.
 const BUILDERS = new Set(["Wix", "Squarespace", "Shopify", "Webflow", "GoDaddy Website Builder", "Weebly", "Duda", "Google Sites"]);
@@ -87,7 +89,8 @@ function cleanRegistrar(n) {
     [/wix/i, "Wix"], [/ionos|1&1/i, "IONOS"], [/hostinger/i, "Hostinger"], [/porkbun/i, "Porkbun"], [/name\.com/i, "Name.com"],
     [/dynadot/i, "Dynadot"], [/hover/i, "Hover"], [/register\.com/i, "Register.com"], [/amazon/i, "Amazon"], [/bluehost|fastdomain/i, "Bluehost"]];
   for (const [re, name] of known) if (re.test(n)) return name;
-  return n.replace(/,?\s*(llc|inc\.?|ltd\.?|corp\.?|corporation|limited)\.?$/i, "").trim() || null;
+  // Some registrars add an account number ("Sav.com, LLC - 31"); it is dropped first.
+  return n.replace(/\s+-\s+\d+$/, "").replace(/,?\s*(llc|inc\.?|ltd\.?|corp\.?|corporation|limited)\.?$/i, "").trim() || null;
 }
 
 export function nameserversFromRdap(rdap) {
@@ -96,6 +99,7 @@ export function nameserversFromRdap(rdap) {
 
 /** What the website is built on, from the response headers and the page itself. */
 export function platformFrom(headers, html) {
+  html = String(html || "").slice(0, 300000);   // the signs are in the page head; a long page would only cost time
   const h = (k) => String((headers && headers[k]) || "").toLowerCase();
   const gen = generator(html).toLowerCase();
   const has = (s) => html.includes(s);
@@ -139,6 +143,7 @@ export function wpMajorsBehind(version, latest) {
 
 /** Home page basics from the headers and the page. links: up to 15 same-site page links for /checks/links. */
 export function homeBasics(headers, html, pageUrl, year) {
+  html = withoutScripts(html);
   const xr = String((headers && headers["x-robots-tag"]) || "").toLowerCase();
   const meta = (String(html).match(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i) || [""])[0].toLowerCase();
   const noindex = xr.includes("noindex") || /content\s*=\s*["'][^"']*noindex/.test(meta);
@@ -151,7 +156,30 @@ export function homeBasics(headers, html, pageUrl, year) {
   }
   const privacyLink = /<a\b[^>]*\bhref\s*=\s*["'][^"']*privacy[^"']*["']/i.test(html) || /<a\b[^>]*>[^<]{0,80}privacy/i.test(html);
   const links = sameSiteLinks(html, pageUrl);
+  // A page that is an empty shell filled in by script, or a parking lander, has nothing to judge: no privacy or
+  // copyright line is drawn from it (accuracy run 12-08-2026: 3 of 20 sites).
+  const thinText = () => html.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim().length < 200;
+  if (!links.length && thinText()) return { noindex, copyrightYear: null, copyrightOld: false, privacyLink: null, links, thin: true };
   return { noindex, copyrightYear, copyrightOld: copyrightYear !== null && copyrightYear <= year - 2, privacyLink, links };
+}
+
+/** The page without <script>, <style>, <noscript> and <template> blocks: site builders put most of a page in scripts. */
+export function withoutScripts(html) {
+  html = String(html || "");
+  const open = /<(script|style|noscript|template)\b/gi;
+  const closers = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi, noscript: /<\/noscript\s*>/gi, template: /<\/template\s*>/gi };
+  const parts = [];
+  let i = 0, m;
+  while ((m = open.exec(html))) {
+    parts.push(html.slice(i, m.index));
+    const close = closers[m[1].toLowerCase()];
+    close.lastIndex = open.lastIndex;
+    const c = close.exec(html);
+    if (!c) { i = html.length; break; }
+    i = open.lastIndex = c.index + c[0].length;
+  }
+  if (i < html.length) parts.push(html.slice(i));
+  return parts.join("");
 }
 
 export function sameSiteLinks(html, pageUrl) {
@@ -164,6 +192,8 @@ export function sameSiteLinks(html, pageUrl) {
   while ((m = re.exec(html)) && out.length < P_MAX_LINKS) {
     const raw = m[1].trim();
     if (!raw || raw.startsWith("#") || /^(mailto|tel|javascript|sms|data):/i.test(raw)) continue;
+    // A link built by script ("+slink+", "{{href}}", "${url}") is not a real address (accuracy run 12-08-2026).
+    if (/\{\{|\}\}|\$\{|%7b%7b|%7d%7d|^\+|\+$|["']\s*\+|\+\s*["']/i.test(raw)) continue;
     let u;
     try { u = new URL(raw.replace(/&amp;/g, "&"), base); } catch { continue; }
     if (!/^https?:$/.test(u.protocol) || bare(u.hostname.toLowerCase()) !== bare(base.hostname.toLowerCase())) continue;
@@ -330,11 +360,9 @@ export async function runProfile(input, fetcher, year) {
     }
   }
 
-  if (plain) {
-    const loc = String((plain.headers && (typeof plain.headers.get === "function" ? plain.headers.get("location") : plain.headers.location)) || "");
-    if (plain.status >= 300 && plain.status < 400) out.httpsForward = /^https:\/\//i.test(loc);
-    else if (plain.status < 300) out.httpsForward = false;
-  }
+  // Where the plain address ends up: http://example.org may first go to http://www.example.org, which then goes to
+  // https (accuracy run 12-08-2026: 2 of 20 sites were wrongly flagged when only the first step was read).
+  if (plain) out.httpsForward = await endsSecure(f, plain, "http://" + site + "/");
   if (robots) {
     if (robots.status === 404) out.aiAllowed = true;
     else if (robots.ok) out.aiAllowed = aiCrawlersAllowed(await readText(robots));
@@ -343,6 +371,24 @@ export async function runProfile(input, fetcher, year) {
   else if (input.spfRecord === "") out.spf = { plusAll: false, lookups: 0, tooMany: false, complete: true, missing: true };
   out.dmarcPolicy = input.dmarcPolicy || null;
   return out;
+}
+
+/** true when a plain-address answer, followed through up to 5 redirects, ends on https; false when it ends on an http page. */
+async function endsSecure(f, res, url) {
+  for (let hop = 0; hop < 6 && res; hop++) {
+    const loc = String((res.headers && (typeof res.headers.get === "function" ? res.headers.get("location") : res.headers.location)) || "");
+    if (res.status >= 300 && res.status < 400) {
+      if (!loc) return null;
+      let next;
+      try { next = new URL(loc, url).toString(); } catch { return null; }
+      if (/^https:\/\//i.test(next)) return true;
+      url = next;
+      res = await timed(f, url, { redirect: "manual", headers: { "user-agent": P_UA } }).catch(() => null);
+      continue;
+    }
+    return res.status < 300 ? false : null;
+  }
+  return null;
 }
 
 export async function wpCurrent(fetcher) {
