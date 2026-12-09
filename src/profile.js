@@ -40,6 +40,25 @@ const MAIL_HOSTS = [
 const BUILDERS = new Set(["Wix", "Squarespace", "Shopify", "Webflow", "GoDaddy Website Builder", "Weebly", "Duda", "Google Sites"]);
 
 function hostOnly(h) { return String(h || "").toLowerCase().replace(/\.$/, ""); }
+function baseDomain(h) {
+  const parts = hostOnly(h).split(".").filter(Boolean);
+  const n = parts.length > 2 && /^(co|com|org|net|gov|ac)$/.test(parts[parts.length - 2]) && parts[parts.length - 1].length === 2 ? 3 : 2;
+  return parts.slice(-n).join(".") || null;
+}
+
+/** Who runs the DNS, by nameserver: a familiar name, else the nameservers' own domain. null when unknown. */
+export function dnsHostName(ns) {
+  const list = (ns || []).map(hostOnly).filter(Boolean);
+  return list.length ? nameFrom(DNS_HOSTS, list) || baseDomain(list[0]) : null;
+}
+
+/** Who handles the email, by MX host: a familiar name, else the mail servers' own domain; "none" with no MX; null unknown. */
+export function mailHostName(mx) {
+  if (mx === null || mx === undefined) return null;
+  const list = mx.map(hostOnly).filter(Boolean);
+  if (!list.length) return "none";
+  return nameFrom(MAIL_HOSTS, list) || baseDomain(list[0]);
+}
 
 export function nameFrom(table, hosts) {
   for (const h of (hosts || []).map(hostOnly)) {
@@ -274,7 +293,7 @@ export async function runProfile(input, fetcher, year) {
   const out = {
     registrar: input.registrar || null,
     dnsHost: null, nameservers: input.nameservers || [],
-    mailHost: input.mx && input.mx.length ? nameFrom(MAIL_HOSTS, input.mx) || "another provider" : input.mx ? "none" : null,
+    mailHost: mailHostName(input.mx),
     platform: null, builder: false, behindCloudflare: null,
     wp: null, home: null, httpsForward: null, aiAllowed: null, spf: null,
   };
@@ -282,7 +301,7 @@ export async function runProfile(input, fetcher, year) {
   // DNS host: from the RDAP nameservers, or one NS lookup when the registry didn't list them.
   let ns = out.nameservers;
   if (!ns.length && input.domain) { const q = await dnsTxt(f, input.domain, "NS"); ns = q ? q.map(hostOnly) : []; out.nameservers = ns; }
-  out.dnsHost = ns.length ? nameFrom(DNS_HOSTS, ns) || ns[0].split(".").slice(-2).join(".") : null;
+  out.dnsHost = dnsHostName(ns);
 
   const [page, plain, robots] = await Promise.all([
     timed(f, pageUrl, { redirect: "follow", headers: { "user-agent": P_UA } }).catch(() => null),

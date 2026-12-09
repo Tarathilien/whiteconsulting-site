@@ -25,7 +25,7 @@
 // Known limit: a Worker cannot fetch a website on its own Cloudflare zone (whiteconsulting.org answers 522
 // from here), so Jared's own domain shows as down in a test run; client domains are on other zones.
 
-import { registrarFromRdap, nameserversFromRdap, runProfile } from "./profile.js";
+import { registrarFromRdap, nameserversFromRdap, dnsHostName, mailHostName, runProfile } from "./profile.js";
 
 export const C_DOMAIN_DAYS = 15;          // fewer days left than this (14 or less) is a problem
 export const C_DOMAIN_NOTICE_DAYS = 60;   // fewer than this (but not a problem) is a notice
@@ -147,7 +147,7 @@ export async function checkDomain(domain, fetcher, now) {
   if (locked === false) problems.push("DOMAIN_UNLOCKED");
   // For the profile (T176): who the domain is registered with and its nameservers, from the same reply.
   return { status: problems.length ? "fix" : expires ? "ok" : "unknown", expires, daysLeft: left, locked, problems, notices,
-    registrar: registrarFromRdap(r.data), nameservers: nameserversFromRdap(r.data) };
+    registrar: registrarFromRdap(r.data), nameservers: nameserversFromRdap(r.data), dnsHost: dnsHostName(nameserversFromRdap(r.data)) };
 }
 
 // ---------- email ----------
@@ -209,6 +209,7 @@ export async function checkEmail(domain, fetcher, opts) {
   // so it is a one-time notice, not a monthly problem (D113 item 3). A failed MX lookup proves nothing.
   const mxHosts = mxQ.error ? null : mxQ.records.map((m) => m.split(/\s+/).pop()).filter((h) => h && h !== ".");
   out.mxHosts = mxHosts;   // for the profile (T176)
+  out.mailHost = mailHostName(mxHosts);   // the daily change watch compares this (T176)
   const detected = mxQ.error ? "" : providerFromMx(mxQ.records.map((m) => m.split(/\s+/).pop()));
   if (detected === "none") {
     out.mail = false;
