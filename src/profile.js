@@ -19,7 +19,7 @@ const P_UA = "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)
 export const P_AI_AGENTS = ["gptbot", "claudebot", "anthropic-ai", "ccbot", "google-extended", "perplexitybot", "bytespider", "applebot-extended"];
 
 const DNS_HOSTS = [
-  [/\.ns\.cloudflare\.com$/, "Cloudflare"], [/\.domaincontrol\.com$/, "GoDaddy"], [/\.registrar-servers\.com$/, "Namecheap"],
+  [/\.ns\.cloudflare\.com$/, "Cloudflare"], [/\.bdm\.microsoftonline\.com$/, "Microsoft 365"], [/\.dnsowl\.com$/, "NameSilo"], [/\.domaincontrol\.com$/, "GoDaddy"], [/\.registrar-servers\.com$/, "Namecheap"],
   [/\.googledomains\.com$/, "Squarespace Domains"], [/squarespacedns\.com$|\.squarespace\.com$/, "Squarespace"],
   [/\.awsdns-\d+\./, "Amazon Route 53"], [/\.azure-dns\./, "Microsoft Azure"], [/\.wixdns\.net$/, "Wix"],
   [/\.nsone\.net$/, "NS1"], [/\.dnsimple\.com$/, "DNSimple"], [/\.bluehost\.com$/, "Bluehost"], [/\.hostgator\.com$/, "HostGator"],
@@ -37,6 +37,7 @@ const MAIL_HOSTS = [
   [/\.barracudanetworks\.com$/, "Barracuda"], [/\.messagingengine\.com$/, "Fastmail"], [/\.icloud\.com$/, "iCloud Mail"],
   [/\.yahoodns\.net$/, "Yahoo Mail"], [/\.ionos\.(com|de)$|\.1and1\./, "IONOS email"], [/\.hostedemail\.com$/, "Tucows email"],
   [/\.arsmtp\.com$/, "AppRiver email filtering"], [/\.emailsrvr\.com$/, "Rackspace email"],
+  [/^eforward\d*\.registrar-servers\.com$/, "Namecheap email forwarding"], [/\.ppe-hosted\.com$/, "Proofpoint Essentials"], [/\.iphmx\.com$/, "Cisco Secure Email"], [/\.reflexion\.net$/, "Sophos email filtering"],
 ];
 // Hosted builders keep their own software updated: the software line says so instead of naming a version.
 const BUILDERS = new Set(["Wix", "Squarespace", "Shopify", "Webflow", "GoDaddy Website Builder", "Weebly", "Duda", "Google Sites"]);
@@ -57,7 +58,8 @@ export function dnsHostName(ns) {
 /** Who handles the email, by MX host: a familiar name, else the mail servers' own domain; "none" with no MX; null unknown. */
 export function mailHostName(mx) {
   if (mx === null || mx === undefined) return null;
-  const list = mx.map(hostOnly).filter(Boolean);
+  // "localhost" or a null MX is a parked domain's way of saying it takes no email (second accuracy run, 12-09-2026).
+  const list = mx.map((h) => hostOnly(String(h || "").trim().split(/\s+/).pop())).filter((h) => h && h !== "localhost" && h !== ".");
   if (!list.length) return "none";
   return nameFrom(MAIL_HOSTS, list) || baseDomain(list[0]);
 }
@@ -194,6 +196,8 @@ export function sameSiteLinks(html, pageUrl) {
     if (!raw || raw.startsWith("#") || /^(mailto|tel|javascript|sms|data):/i.test(raw)) continue;
     // A link built by script ("+slink+", "{{href}}", "${url}") is not a real address (accuracy run 12-08-2026).
     if (/\{\{|\}\}|\$\{|%7b%7b|%7d%7d|^\+|\+$|["']\s*\+|\+\s*["']/i.test(raw)) continue;
+    // Cloudflare's email protection rewrites mailto links to /cdn-cgi/l/email-protection, which only works with script.
+    if (/\/cdn-cgi\//i.test(raw)) continue;
     let u;
     try { u = new URL(raw.replace(/&amp;/g, "&"), base); } catch { continue; }
     if (!/^https?:$/.test(u.protocol) || bare(u.hostname.toLowerCase()) !== bare(base.hostname.toLowerCase())) continue;
@@ -208,7 +212,15 @@ export function sameSiteLinks(html, pageUrl) {
 }
 
 /** true when at least one AI company's crawler may read the site; robots.txt rules group by user agent. */
+// true when every AI crawler on the list may read the site, false when none may, null when some may: the email's line
+// ("allows AI companies' crawlers") would mislead a site that already blocks some (second accuracy run, 12-09-2026).
 export function aiCrawlersAllowed(robots) {
+  const blocked = P_AI_AGENTS.filter((a) => robotsBlocks(robots, a)).length;
+  return blocked === 0 ? true : blocked === P_AI_AGENTS.length ? false : null;
+}
+
+/** true when robots.txt keeps this crawler off the whole site. */
+export function robotsBlocks(robots, agent) {
   const groups = [];
   let cur = null, lastWasAgent = false;
   for (const line of String(robots || "").split(/\r?\n/)) {
@@ -225,12 +237,9 @@ export function aiCrawlersAllowed(robots) {
     }
   }
   // An agent with its own group follows only that group; otherwise the * group applies.
-  const blocked = (a) => {
-    const own = groups.filter((g) => g.agents.includes(a));
-    if (own.length) return own.some((g) => g.disallowAll);
-    return groups.some((g) => g.agents.includes("*") && g.disallowAll);
-  };
-  return P_AI_AGENTS.some((a) => !blocked(a));
+  const own = groups.filter((g) => g.agents.includes(agent));
+  if (own.length) return own.some((g) => g.disallowAll);
+  return groups.some((g) => g.agents.includes("*") && g.disallowAll);
 }
 
 // ---------- fetching ----------
@@ -339,9 +348,17 @@ export async function runProfile(input, fetcher, year) {
     timed(f, "https://" + site + "/robots.txt", { redirect: "follow", headers: { "user-agent": P_UA } }).catch(() => null),
   ]);
 
-  if (page && page.status < 400) {
+  // The home page has to be the subscriber's own: a page that ends on another domain (a redirect to a new name, a
+  // lapsed name serving someone else's site) or a parking page is not described at all (second accuracy run,
+  // 12-09-2026: 4 of 63 sites ended elsewhere and 4 were parking pages).
+  const finalHost = hostOnly(String((page && page.url) || pageUrl).replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]);
+  const bare = (h) => String(h || "").toLowerCase().replace(/^www\./, "");
+  const own = (h) => bare(h) === bare(site) || bare(h).endsWith("." + bare(site)) || bare(site).endsWith("." + bare(h));
+  if (page && page.status < 400 && finalHost && !own(finalHost)) { out.offSite = bare(finalHost); try { page.body && page.body.cancel && page.body.cancel(); } catch {} }
+  else if (page && page.status < 400) {
     const headers = headerObj(page), html = await readText(page);
-    if (html) {
+    if (html && parkedPage(html)) out.parked = true;
+    else if (html) {
       out.platform = platformFrom(headers, html);
       out.builder = BUILDERS.has(out.platform);
       out.behindCloudflare = String(headers.server || "").toLowerCase() === "cloudflare";
@@ -362,10 +379,15 @@ export async function runProfile(input, fetcher, year) {
 
   // Where the plain address ends up: http://example.org may first go to http://www.example.org, which then goes to
   // https (accuracy run 12-08-2026: 2 of 20 sites were wrongly flagged when only the first step was read).
-  if (plain) out.httpsForward = await endsSecure(f, plain, "http://" + site + "/");
-  if (robots) {
+  if (plain && !out.offSite && !out.parked) out.httpsForward = await endsSecure(f, plain, "http://" + site + "/");
+  if (robots && !out.offSite && !out.parked) {
     if (robots.status === 404) out.aiAllowed = true;
-    else if (robots.ok) out.aiAllowed = aiCrawlersAllowed(await readText(robots));
+    else if (robots.ok) {
+      const txt = await readText(robots);
+      out.aiAllowed = aiCrawlersAllowed(txt);
+      // The calm home page line says Google can find the site, so it is left out when robots.txt keeps Google away.
+      if (robotsBlocks(txt, "googlebot")) out.googleBlocked = true;
+    }
   }
   if (input.spfRecord) out.spf = await spfDetails(input.spfRecord, f);
   else if (input.spfRecord === "") out.spf = { plusAll: false, lookups: 0, tooMany: false, complete: true, missing: true };
@@ -373,8 +395,15 @@ export async function runProfile(input, fetcher, year) {
   return out;
 }
 
+/** A registrar or marketplace parking page, or the script-only lander they use. */
+export function parkedPage(html) {
+  const h = String(html || "").slice(0, 200000).toLowerCase();
+  return /this domain (is|has been|may be) (parked|registered|for sale)|domain (is|may be) for sale|buy this domain|parked free of charge|is parked (free|with)|sedoparking\.com|parkingcrew|bodis\.com|above\.com\/marketplace|dan\.com\/buy|afternic\.com\/forsale|window\.location\.href\s*=\s*["']\/lander/.test(h);
+}
+
 /** true when a plain-address answer, followed through up to 5 redirects, ends on https; false when it ends on an http page. */
 async function endsSecure(f, res, url) {
+  const start = url;
   for (let hop = 0; hop < 6 && res; hop++) {
     const loc = String((res.headers && (typeof res.headers.get === "function" ? res.headers.get("location") : res.headers.location)) || "");
     if (res.status >= 300 && res.status < 400) {
@@ -386,7 +415,12 @@ async function endsSecure(f, res, url) {
       res = await timed(f, url, { redirect: "manual", headers: { "user-agent": P_UA } }).catch(() => null);
       continue;
     }
-    return res.status < 300 ? false : null;
+    if (res.status >= 300) return null;
+    // Ending on another domain's plain page (a registrar's suspension page, a parking lander) says nothing about this
+    // site's forwarding (second accuracy run, 12-09-2026).
+    let first = "", last = "";
+    try { first = new URL(start).hostname.toLowerCase().replace(/^www\./, ""); last = new URL(res.url || url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return null; }
+    return last === first || last.endsWith("." + first) || first.endsWith("." + last) ? false : null;
   }
   return null;
 }

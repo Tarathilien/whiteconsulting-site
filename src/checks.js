@@ -34,6 +34,11 @@ const C_SHORT_CERT_DAYS = 20;             // certificates valid for less than th
 // TLDs whose registries use the transfer lock: every generic TLD (three letters or more) and these country codes.
 const C_LOCK_CC = new Set(["us", "co", "io", "ai", "me", "tv", "cc", "ws", "bz"]);
 const C_TIMEOUT_MS = 10000;
+// The certificate log lists every certificate issued for a name, not the one the site serves: 20 of 80 dates in the
+// second accuracy run (12-09-2026) were later than the served certificate's, so the expiry warning is off until its
+// wording says "expires by" (the latest date of any certificate, which the served one can't be later than). The tests
+// turn it on with opts.certWarn so the alert path stays tested; nothing in the Worker or Apps Script passes it.
+const C_CERT_WARN = false;
 const C_RDAP = {
   com: "https://rdap.verisign.com/com/v1/domain/",
   net: "https://rdap.verisign.com/net/v1/domain/",
@@ -171,7 +176,8 @@ function txt(s) {
 
 export function providerFromMx(mx) {
   // A "null MX" (0 .) says the domain takes no email at all.
-  const hosts = mx.map((m) => m.toLowerCase()).filter((h) => h && h !== ".");
+  // An MX of "localhost" says the same thing (second accuracy run, 12-09-2026).
+  const hosts = mx.map((m) => m.toLowerCase().replace(/\.$/, "")).filter((h) => h && h !== "." && h !== "localhost");
   if (hosts.some((h) => /(^|\s|\.)(google\.com|googlemail\.com)\.?$/.test(h))) return "google";
   if (hosts.some((h) => /mail\.protection\.outlook\.com\.?$/.test(h))) return "microsoft";
   return hosts.length ? "other" : "none";
@@ -207,7 +213,7 @@ export async function checkEmail(domain, fetcher, opts) {
 
   // A domain whose mail records say it takes no email: missing SPF or DMARC only lets others fake mail from it,
   // so it is a one-time notice, not a monthly problem (D113 item 3). A failed MX lookup proves nothing.
-  const mxHosts = mxQ.error ? null : mxQ.records.map((m) => m.split(/\s+/).pop()).filter((h) => h && h !== ".");
+  const mxHosts = mxQ.error ? null : mxQ.records.map((m) => m.split(/\s+/).pop()).filter((h) => h && h !== "." && !/^localhost\.?$/i.test(h));
   out.mxHosts = mxHosts;   // for the profile (T176)
   out.mailHost = mailHostName(mxHosts);   // the daily change watch compares this (T176)
   const detected = mxQ.error ? "" : providerFromMx(mxQ.records.map((m) => m.split(/\s+/).pop()));
@@ -303,7 +309,7 @@ export async function checkWebsite(domain, fetcher, now, opts) {
   } catch (e) {
     const msg = String((e && e.message) || e);
     if (/certificate|ssl|tls/i.test(msg)) { out.up = true; out.problems.push("CERT_INVALID"); }
-    else { out.up = false; out.error = msg; }
+    else { out.up = false; out.error = msg; out.timedOut = ctl.signal.aborted; }
   } finally {
     clearTimeout(timer);
   }
@@ -315,23 +321,37 @@ export async function checkWebsite(domain, fetcher, now, opts) {
     const t2 = setTimeout(() => ctl2.abort(), C_TIMEOUT_MS);
     try {
       const plain = await fetcher(url.replace(/^https:/i, "http:"), { redirect: "follow", signal: ctl2.signal, headers: { "user-agent": "WhiteConsultingMonthlyCheck/1.0 (+https://www.whiteconsulting.org)" } });
-      if (plain.status < 500) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
+      // Only when the plain address stays on this site. One that goes elsewhere (a registrar's suspension page, a
+      // new name) can't be described truthfully either way, so nothing is said (second accuracy run, 12-09-2026).
+      let lands = "";
+      try { lands = new URL(plain.url || url.replace(/^https:/i, "http:")).hostname.toLowerCase(); } catch {}
+      const bare = (h) => h.replace(/^www\./, "");
+      const same = lands && (bare(lands) === bare(host) || bare(lands).endsWith("." + bare(host)) || bare(host).endsWith("." + bare(lands)));
+      if (plain.status < 500 && same) { out.up = true; out.httpOnly = true; out.problems.push("CERT_INVALID"); }
+      else if (plain.status < 500) { out.up = null; out.elsewhere = bare(lands); }
+      else out.timedOut = false;   // the server answered with an error page: that is down, not slow
       try { if (plain.body && typeof plain.body.cancel === "function") plain.body.cancel(); } catch {}
-    } catch {} finally { clearTimeout(t2); }
+    } catch {
+      if (!ctl2.signal.aborted) out.timedOut = false;
+    } finally { clearTimeout(t2); }
   }
+  // No answer at all within the wait is a slow site as often as a down one (second accuracy run, 12-09-2026: a site
+  // that loads in 21 seconds was called down), so nothing is said. Down needs an answer: an error page, a refused
+  // connection or a name that doesn't resolve.
+  if (out.up === false && out.timedOut) { out.up = null; out.slow = true; }
   if (out.up === false) out.problems.push("SITE_DOWN");
 
-  if (/^https:/i.test(url) && !out.httpOnly) {
+  if (/^https:/i.test(url) && !out.httpOnly && out.up !== null) {
     const c = await certExpiry(host, fetcher, now, opts.certKey);
     if (c.keyRejected) out.certKey = "rejected";
     if (c.expires) {
       out.certExpires = dayOf(c.expires);
       out.certDaysLeft = daysLeft(c.expires, now);
-      if (out.certDaysLeft <= C_CERT_DAYS && !c.shortLived && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
+      if ((C_CERT_WARN || opts.certWarn === true) && out.certDaysLeft <= C_CERT_DAYS && !c.shortLived && !out.problems.includes("CERT_INVALID")) out.problems.push("CERT_EXPIRING");
     } else out.certExpires = "";   // unknown: the email then says only that the secure connection works
   }
 
-  out.status = out.problems.includes("SITE_DOWN") ? "down" : out.problems.length ? "fix" : "ok";
+  out.status = out.up === null ? "unknown" : out.problems.includes("SITE_DOWN") ? "down" : out.problems.length ? "fix" : "ok";
   return out;
 }
 
@@ -360,14 +380,14 @@ export async function runChecks(sub, fetcher, nowMs, opts) {
   let [d, e, w] = await Promise.all([
     platform ? na : checkDomain(domain, f, now),
     platform ? na : checkEmail(domain, f, sub),
-    checkWebsite(domain, f, now, Object.assign({}, sub, { website, certKey })),
+    checkWebsite(domain, f, now, Object.assign({}, sub, { website, certKey, certWarn: !!(opts && opts.certWarn) })),
   ]);
   // A bare domain that doesn't load or shows a certificate error is tried at www before anything is reported:
   // many sites only answer there (registrar forwarding without HTTPS on the bare name).
   let site = website;
-  const bad = (x) => (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
+  const bad = (x) => !!x.elsewhere || !!x.slow || (x.problems || []).some((c) => c === "SITE_DOWN" || c === "CERT_INVALID");
   if (!platform && !sub.website && site === domain && bad(w)) {
-    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain, certKey }));
+    const w2 = await checkWebsite(domain, f, now, Object.assign({}, sub, { website: "www." + domain, certKey, certWarn: !!(opts && opts.certWarn) }));
     if (!bad(w2)) { w = w2; site = "www." + domain; }
   }
   const items = { domain: d, email: e, website: w };
