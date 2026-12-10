@@ -21,9 +21,9 @@
      focus: the point a still view centres on; ready: false keeps a room out until its painting is in place.
      A room painted as an edit of the base room borrows its positions with like: "base". */
   var ROOMS = {
-    base: { ready: true, fire: [0.50, 0.66, 0.16, 0.20], box: [0.44, 0.55, 0.12, 0.20],
-            panes: [[0.105, 0.235, 0.07, 0.115], [0.183, 0.235, 0.07, 0.115], [0.105, 0.36, 0.07, 0.115], [0.183, 0.36, 0.07, 0.115]],
-            cas: [0.18, 0.30, 0.10], radio: [0.78, 0.48, 0.12, 0.17], dial: [0.84, 0.56, 0.035, 0.035], focus: [0.5, 0.6] },
+    base: { ready: true, fire: [0.5293, 0.5739, 0.1675, 0.2976], box: [0.4545, 0.4251, 0.1495, 0.255],
+            panes: [[0.1106, 0.1764, 0.0437, 0.1807], [0.1639, 0.1913, 0.0873, 0.0638], [0.1639, 0.255, 0.0467, 0.0829]],
+            cas: [0.2063, 0.2221, 0.0658], radio: [0.8206, 0.3316, 0.1734, 0.3401], dial: [0.89, 0.5611, 0.0574, 0.0808], focus: [0.5, 0.55] },
     christmas: { ready: false, like: "base" },
     spring: { ready: false, like: "base" },
     summer: { ready: false, like: "base" },
@@ -66,7 +66,7 @@
     box.innerHTML =
       '<div class="cb-glow"></div>' +
       '<div class="cb-room"><div class="cb-canvas"><img alt="" draggable="false"><div class="cb-light"></div><div class="cb-fire"></div><canvas class="cb-embers"></canvas><div class="cb-vign"></div>' +
-      '<button class="cb-radio" type="button" aria-label="Radio" aria-pressed="true"></button><div class="cb-dial"></div></div></div>' +
+      '<button class="cb-radio" type="button" aria-label="Radio" aria-pressed="true"></button><div class="cb-dial"></div><div class="cb-dial cb-dark"></div></div></div>' +
       '<div class="cb-shade"></div>' +
       '<div class="cb-ui"><button class="cb-out" type="button">Step outside</button>' +
       '<p class="cb-credit">&lsquo;A Kind Of Hope&rsquo; by Scott Buckley - released under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC-BY 4.0</a>. <a href="https://www.scottbuckley.com.au" target="_blank" rel="noopener">www.scottbuckley.com.au</a></p>' +
@@ -78,7 +78,7 @@
     glow = box.querySelector(".cb-glow"); shade = box.querySelector(".cb-shade");
     stage = box.querySelector(".cb-room"); canvas = box.querySelector(".cb-canvas"); img = canvas.querySelector("img");
     fireEl = box.querySelector(".cb-fire"); lightEl = box.querySelector(".cb-light"); embersEl = box.querySelector(".cb-embers");
-    radioBtn = box.querySelector(".cb-radio"); dialEl = box.querySelector(".cb-dial");
+    radioBtn = box.querySelector(".cb-radio"); dialEl = box.querySelectorAll(".cb-dial");
     ui = box.querySelector(".cb-ui"); outBtn = box.querySelector(".cb-out"); muteBtn = box.querySelector(".cb-mute"); vol = box.querySelector(".cb-vol input");
 
     outBtn.addEventListener("click", function () { exit(false); });
@@ -96,18 +96,21 @@
     embersEl.style.left = (r.box[0] * 100) + "%"; embersEl.style.top = (r.box[1] * 100) + "%";
     embersEl.style.width = (r.box[2] * 100) + "%"; embersEl.style.height = (r.box[3] * 100) + "%";
     if (r.radio) {
-      radioBtn.hidden = false; dialEl.hidden = false;
+      radioBtn.hidden = false;
       radioBtn.style.left = (r.radio[0] * 100) + "%"; radioBtn.style.top = (r.radio[1] * 100) + "%";
       radioBtn.style.width = (r.radio[2] * 100) + "%"; radioBtn.style.height = (r.radio[3] * 100) + "%";
-      dialEl.style.left = (r.dial[0] * 100) + "%"; dialEl.style.top = (r.dial[1] * 100) + "%";
-      dialEl.style.width = (r.dial[2] * 100) + "%"; dialEl.style.height = (r.dial[3] * 100) + "%";
-    } else { radioBtn.hidden = true; dialEl.hidden = true; }
+      Array.prototype.forEach.call(dialEl, function (d) {
+        d.hidden = false;
+        d.style.left = (r.dial[0] * 100) + "%"; d.style.top = (r.dial[1] * 100) + "%";
+        d.style.width = (r.dial[2] * 100) + "%"; d.style.height = (r.dial[3] * 100) + "%";
+      });
+    } else { radioBtn.hidden = true; Array.prototype.forEach.call(dialEl, function (d) { d.hidden = true; }); }
     panesEl.forEach(function (p) { p.remove(); }); panesEl = [];
     for (i = 0; i < r.panes.length; i++) {
       var pr = r.panes[i], p = document.createElement("div");
       p.className = "cb-pane";
       p.style.left = (pr[0] * 100) + "%"; p.style.top = (pr[1] * 100) + "%"; p.style.width = (pr[2] * 100) + "%"; p.style.height = (pr[3] * 100) + "%";
-      var n = Math.min(26, Math.max(8, Math.round(pr[2] * pr[3] * 2400)));
+      var n = Math.min(22, Math.max(5, Math.round(pr[2] * pr[3] * 1600)));
       for (j = 0; j < n; j++) {
         var s = document.createElement("i");
         s.style.left = (4 + Math.random() * 92) + "%"; s.style.top = (4 + Math.random() * 92) + "%";
@@ -149,7 +152,7 @@
   }
 
   /* ---------- fitting the painting to the screen, and the slow look around ---------- */
-  var ZOOM = 1.08, iw = 1536, ih = 1024, bw = 0, bh = 0, rx = 0, ry = 0, px0 = 0.5, py0 = 0.5, perX = 50, perY = 65, t0 = 0;
+  var ZOOM = 1.04, iw = 1536, ih = 1024, bw = 0, bh = 0, rx = 0, ry = 0, px0 = 0.5, py0 = 0.5, perX = 50, perY = 65, t0 = 0;
   function fit() {
     if (!box || box.hidden) return;
     var w = box.clientWidth, h = box.clientHeight;
@@ -160,8 +163,8 @@
     var f = room.focus || [0.5, 0.5];
     px0 = rx ? Math.min(1, Math.max(0, (f[0] * bw - w / 2) / rx)) : 0.5;
     py0 = ry ? Math.min(1, Math.max(0, (f[1] * bh - h / 2) / ry)) : 0.5;
-    /* About 28 pixels a second across; a phone sweeps the whole room, a wide screen barely drifts */
-    perX = 2 * Math.min(45, Math.max(25, rx / 28)); perY = perX * 1.3;
+    /* At most about 18 pixels a second: a phone slowly sweeps the whole room, a wide screen barely drifts */
+    perX = Math.max(60, rx * Math.PI / 18); perY = Math.max(60, ry * Math.PI / 18) * 1.3;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     embersEl.width = Math.round(room.box[2] * bw * dpr); embersEl.height = Math.round(room.box[3] * bh * dpr);
     eScale = dpr * Math.max(0.6, s);
@@ -169,7 +172,9 @@
   }
   function phase(p0, t, per) { var a = Math.acos(1 - 2 * p0); return 0.5 - 0.5 * Math.cos(a + 2 * Math.PI * t / per); }
   function move(t) {
-    var x = reduce ? px0 : phase(px0, t, perX), y = reduce ? py0 : phase(py0, t, perY);
+    /* Settle on the fire first, then ease into the slow look around over the first 12 seconds */
+    var k = reduce ? 0 : Math.min(1, t / 12); k = k * k * (3 - 2 * k);
+    var x = px0 + k * (phase(px0, t, perX) - px0), y = py0 + k * (phase(py0, t, perY) - py0);
     canvas.style.transform = "translate(" + (-rx * x).toFixed(1) + "px," + (-ry * y).toFixed(1) + "px)";
   }
 

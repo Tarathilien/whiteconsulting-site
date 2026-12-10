@@ -40,8 +40,11 @@ html.in-cabin,html.in-cabin body{overflow:hidden}
 .cb-radio[hidden],.cb-dial[hidden]{display:none}
 .cb-dial{position:absolute;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity 1s ease;mix-blend-mode:screen;
   background:radial-gradient(closest-side,rgba(255,226,160,.95),rgba(255,180,90,.55) 45%,rgba(255,150,60,0))}
-.cb-radio-on .cb-dial{opacity:.85}
-.cb-radio:hover+.cb-dial{opacity:1}
+/* The painted dial is lit; with the radio off a dark layer dims it, with it on a soft glow brightens it */
+.cb-dark{background:radial-gradient(closest-side,rgba(28,14,6,.82),rgba(28,14,6,.6) 60%,rgba(28,14,6,0));mix-blend-mode:multiply;opacity:.95}
+.cb-radio-on .cb-dial{opacity:.55}
+.cb-radio-on .cb-dial.cb-dark{opacity:0}
+.cb-radio:hover+.cb-dial{opacity:.8}
 .cb-radio:focus-visible{outline:2px solid #E2BC68;outline-offset:3px}
 /* Stars through the window */
 .cb-pane{overflow:hidden;mix-blend-mode:screen}
