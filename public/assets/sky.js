@@ -146,7 +146,9 @@
       var target = PHASES[state.phase] === "light" ? "night" : "day";
       if (forced) { forced = target; try { sessionStorage.setItem(CHECK, target); } catch (e) {} apply({ phase: target, why: "forced" }, true); return target; }
       var sun = phaseAt(now) || devicePhase();
-      if (PHASES[sun] === PHASES[target]) { try { localStorage.removeItem(KEY); } catch (e) {} apply({ phase: sun, why: geo ? "sun" : "device" }, true); return sun; }
+      /* Only drop the choice when the sun's own phase is exactly the one tapped to. At dusk, day then night must reach
+         night, not fall back to dusk (which has the same dark look but no cabin door). */
+      if (sun === target) { try { localStorage.removeItem(KEY); } catch (e) {} apply({ phase: sun, why: geo ? "sun" : "device" }, true); return sun; }
       saveChoice(target, nextTurn(now));
       apply({ phase: target, why: "choice" }, true);
       return target;
