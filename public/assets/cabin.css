@@ -1,0 +1,87 @@
+/* Inside the cabin (T184). Loaded with cabin.js the first time the night cabin door is clicked or pointed at. */
+
+/* The walk in: the painting zooms toward the door while the headline fades */
+.hero .sky-art,.hero .sky-map{will-change:auto}
+.hero.cb-zoom .sky-art,.hero.cb-zoom .sky-map{transform:scale(var(--cbz,6));transition:transform 1.7s cubic-bezier(.55,0,.8,.35)}
+.hero.cb-back .sky-art,.hero.cb-back .sky-map{transition:transform 1.5s cubic-bezier(.2,.65,.3,1)}
+.hero.cb-snap .sky-art,.hero.cb-snap .sky-map{transition:none!important}
+.hero.cb-zoom .wrap,.hero.cb-zoom .sky-tap,.hero.cb-zoom .sky-fx,.hero.cb-zoom .fireflies,.hero.cb-zoom .cabin-door{opacity:0;transition:opacity .5s ease}
+.hero.cb-back .wrap,.hero.cb-back .sky-tap,.hero.cb-back .sky-fx,.hero.cb-back .fireflies{transition:opacity 1.2s ease .6s}
+html.in-cabin,html.in-cabin body{overflow:hidden}
+
+#cabin{position:fixed;inset:0;z-index:1000;overflow:hidden;color:#F3E9D6;font-family:var(--sans,"Inter",system-ui,sans-serif);-webkit-tap-highlight-color:transparent}
+#cabin[hidden]{display:none}
+#cabin *{box-sizing:border-box}
+
+/* Warm light spilling from the opening door; it grows to fill the screen, then the room fades in over it */
+.cb-glow{position:absolute;left:0;top:0;width:26px;height:44px;margin:-22px 0 0 -13px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(closest-side,#F7CB86 0,#EDB06A 30%,rgba(214,132,62,.8) 55%,rgba(120,60,24,.35) 78%,rgba(40,20,8,0) 100%);
+  transform:scale(0);opacity:1;transition:transform 1.4s cubic-bezier(.6,0,.85,.45) .5s,opacity 1.8s ease}
+.cb-entering .cb-glow{transform:scale(var(--gs,80))}
+.cb-shade{position:absolute;inset:0;background:#120A05;opacity:0;transition:opacity .9s ease;pointer-events:none}
+
+/* The room */
+.cb-room{position:absolute;inset:0;opacity:0;transition:opacity 2s ease;background:#120A05}
+.cb-in .cb-room{opacity:1}
+.cb-in .cb-glow{opacity:0;transition:opacity .3s ease 2.1s}
+.cb-canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.cb-canvas>img{position:absolute;inset:0;width:100%;height:100%;display:block;max-width:none;user-select:none;-webkit-user-drag:none}
+.cb-fire,.cb-light,.cb-pane,.cb-embers,.cb-vign{position:absolute;pointer-events:none}
+/* The fire's own glow, flickering (the flicker value --f is set by cabin.js) */
+.cb-fire{border-radius:50%;transform:translate(-50%,-50%) scale(calc(.94 + var(--f,.8)*.1));opacity:calc(.35 + var(--f,.8)*.55);
+  background:radial-gradient(closest-side,rgba(255,214,140,.85),rgba(255,150,60,.45) 45%,rgba(255,110,30,0));mix-blend-mode:screen}
+/* Firelight moving on the walls, floor and chair */
+.cb-light{inset:0;opacity:calc(.25 + var(--f,.8)*.35);mix-blend-mode:soft-light;
+  background:radial-gradient(ellipse var(--lw,70%) var(--lh,80%) at var(--lx,70%) var(--ly,70%),rgba(255,170,80,.95),rgba(255,140,60,.35) 45%,rgba(0,0,0,0) 75%)}
+.cb-vign{inset:0;background:radial-gradient(ellipse 85% 85% at 50% 55%,rgba(0,0,0,0) 55%,rgba(8,4,2,.55))}
+.cb-embers{mix-blend-mode:screen}
+/* The old radio: a click turns the music off or on; its dial glows while it plays */
+.cb-radio{position:absolute;z-index:2;border:0;padding:0;margin:0;background:transparent;border-radius:10px;cursor:pointer;pointer-events:auto}
+.cb-radio[hidden],.cb-dial[hidden]{display:none}
+.cb-dial{position:absolute;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity 1s ease;mix-blend-mode:screen;
+  background:radial-gradient(closest-side,rgba(255,226,160,.95),rgba(255,180,90,.55) 45%,rgba(255,150,60,0))}
+/* The painted dial is lit; with the radio off a dark layer dims it, with it on a soft glow brightens it */
+.cb-dark{background:radial-gradient(closest-side,rgba(28,14,6,.82),rgba(28,14,6,.6) 60%,rgba(28,14,6,0));mix-blend-mode:multiply;opacity:.95}
+.cb-radio-on .cb-dial{opacity:.55}
+.cb-radio-on .cb-dial.cb-dark{opacity:0}
+.cb-radio:hover+.cb-dial{opacity:.8}
+.cb-radio:focus-visible{outline:2px solid #E2BC68;outline-offset:3px}
+/* Stars through the window */
+.cb-pane{overflow:hidden;mix-blend-mode:screen}
+.cb-pane i{position:absolute;width:var(--sz,2px);height:var(--sz,2px);margin:calc(var(--sz,2px)/-2) 0 0 calc(var(--sz,2px)/-2);border-radius:50%;background:#FFF6E0;
+  box-shadow:0 0 calc(var(--sz,2px)*2) rgba(255,246,224,.7);opacity:.75;animation:cbtw var(--d,4s) ease-in-out infinite;animation-delay:var(--dl,0s)}
+.cb-pane svg{position:absolute;overflow:visible}
+.cb-pane svg polyline{fill:none;stroke:rgba(226,188,104,.32);stroke-width:1}
+.cb-pane i.cas{background:#FFF1CC;opacity:.95}
+@keyframes cbtw{0%,100%{opacity:.85}50%{opacity:.25}}
+
+/* Controls: dim while you relax, back on any movement */
+.cb-ui{position:absolute;left:0;right:0;bottom:0;padding:28px max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;
+  background:linear-gradient(to top,rgba(10,6,3,.72),rgba(10,6,3,0));opacity:0;transition:opacity .8s ease}
+.cb-in .cb-ui{opacity:1}
+.cb-in.cb-idle .cb-ui{opacity:.28;transition-duration:2.4s}
+.cb-in.cb-leaving .cb-ui{opacity:0;transition-duration:.6s}
+.cb-out{font:inherit;font-size:15px;font-weight:500;color:#F3E9D6;background:rgba(20,12,6,.45);border:1px solid rgba(243,233,214,.4);border-radius:999px;padding:9px 18px;cursor:pointer}
+.cb-out:hover{background:rgba(40,24,12,.6);border-color:rgba(243,233,214,.7)}
+.cb-vol{display:flex;align-items:center;gap:8px}
+.cb-mute{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;border:0;background:transparent;color:#F3E9D6;cursor:pointer;padding:0}
+.cb-mute svg{width:22px;height:22px}
+.cb-mute .x{display:none}
+.cb-muted .cb-mute .x{display:inline}
+.cb-muted .cb-mute .w{display:none}
+.cb-vol input{width:120px;accent-color:#D4A84B;cursor:pointer}
+.cb-credit{flex-basis:100%;margin:0;font-size:12px;line-height:1.5;color:rgba(243,233,214,.72);text-align:center}
+.cb-credit a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+#cabin button:focus-visible,#cabin a:focus-visible,#cabin input:focus-visible{outline:2px solid #E2BC68;outline-offset:3px}
+.cb-out{order:1}.cb-vol{order:2}.cb-credit{order:3}
+@media(min-width:700px){.cb-credit{flex:1 1 0;flex-basis:0;order:2}.cb-vol{order:3}}
+
+@media(prefers-reduced-motion:reduce){
+  .hero.cb-zoom .sky-art,.hero.cb-zoom .sky-map{transform:none;transition:none}
+  .cb-glow{transform:scale(var(--gs,80));opacity:0;transition:opacity .7s ease}
+  .cb-entering .cb-glow{opacity:1}
+  .cb-in .cb-glow{opacity:0}
+  .cb-room{transition-duration:.8s}
+  .cb-pane i{animation:none}
+}

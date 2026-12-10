@@ -210,6 +210,81 @@
       map.style.setProperty("--s", s);
       Object.keys(imgs).forEach(function (k) { imgs[k].style.objectPosition = (posX * 100) + "% " + (posY * 100) + "%"; });
       placeTap(s, ox, oy, w, h);
+      placeDoor(s, ox, oy, w, h);
+    }
+
+    /* ---------- The cabin door (T184) ----------
+       At night the glowing door is a hidden button. Nothing for the room loads until it is first clicked
+       (or, on a computer, pointed at): then /assets/cabin.css and /assets/cabin.js take over. */
+    var DOOR_X = 1097.5, DOOR_Y = 695.5, DOOR_W = 13, DOOR_H = 25;   // the door in the 1672 by 941 paintings
+    var door = null;
+    if (hero.id === "jhero") {
+      door = document.createElement("button");
+      door.type = "button";
+      door.className = "cabin-door";
+      door.setAttribute("aria-label", "Step inside the cabin");
+      hero.appendChild(door);
+    }
+    function placeDoor(s, ox, oy, w, h) {
+      if (!door) return;
+      var cx = ox + DOOR_X * s, cy = oy + DOOR_Y * s;
+      var bw = Math.max(44, DOOR_W * s * 2.4), bh = Math.max(44, DOOR_H * s * 1.6);
+      var box = { l: cx - bw / 2, t: cy - bh / 2, r: cx + bw / 2, b: cy + bh / 2 };
+      /* Never on top of the headline, text or buttons: shrink to the painted door, or step aside if that still overlaps */
+      var hr = hero.getBoundingClientRect(), parts = hero.querySelectorAll(".wrap h1, .wrap .lede, .wrap .btns, .wrap .trust, .wrap .eyebrow");
+      function hits(b) {
+        for (var i = 0; i < parts.length; i++) {
+          var r = parts[i].getBoundingClientRect();
+          if (!r.width) continue;
+          if (b.l < r.right - hr.left && b.r > r.left - hr.left && b.t < r.bottom - hr.top && b.b > r.top - hr.top) return true;
+        }
+        return false;
+      }
+      if (hits(box)) { bw = Math.max(20, DOOR_W * s + 6); bh = Math.max(28, DOOR_H * s + 6); box = { l: cx - bw / 2, t: cy - bh / 2, r: cx + bw / 2, b: cy + bh / 2 }; }
+      var off = cx < 0 || cx > w || cy < 0 || cy > h || hits(box);
+      door.classList.toggle("off", off);
+      door.style.width = bw + "px"; door.style.height = bh + "px";
+      door.style.left = box.l + "px"; door.style.top = box.t + "px";
+    }
+    if (door) {
+      var cabinLoading = false;
+      var prefetch = function () {
+        if (cabinLoading || window.WCCabin) return;
+        cabinLoading = true;
+        var l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/assets/cabin.css?v=2"; document.head.appendChild(l);
+        var sc = document.createElement("script"); sc.src = "/assets/cabin.js?v=4"; sc.async = true;
+        sc.onload = function () { if (window.WCCabin && door.pending) { var a = door.pending; door.pending = null; window.WCCabin.enter(door, a); } };
+        document.head.appendChild(sc);
+      };
+      door.addEventListener("pointerenter", function () { hero.classList.add("door-near"); prefetch(); });
+      door.addEventListener("pointerleave", function () { hero.classList.remove("door-near"); });
+      door.addEventListener("focus", function () { hero.classList.add("door-near"); });
+      door.addEventListener("blur", function () { hero.classList.remove("door-near"); });
+      door.addEventListener("click", function () {
+        if (WCSky.phase() !== "night" || hero.classList.contains("gone") || document.documentElement.classList.contains("in-cabin")) return;
+        /* Sound has to be switched on inside the click itself, or phones keep it muted */
+        var a = unlockSound();
+        if (window.WCCabin) { window.WCCabin.enter(door, a); return; }
+        door.pending = a;
+        document.documentElement.classList.add("cabin-wait");
+        prefetch();
+      });
+    }
+    var SOUND = null, HUSH = "data:audio/wav;base64,UklGRuwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcgAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+    function unlockSound() {
+      try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+      if (!SOUND) {
+        SOUND = { ctx: null, els: [] };
+        var AC = window.AudioContext || window.webkitAudioContext;
+        try { if (AC) SOUND.ctx = new AC(); } catch (e) { SOUND.ctx = null; }
+        for (var i = 0; i < 2; i++) {
+          var el = new Audio(); el.preload = "none"; el.setAttribute("playsinline", ""); el.src = HUSH;
+          try { var p = el.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+          SOUND.els.push(el);
+        }
+      }
+      try { if (SOUND.ctx && SOUND.ctx.state !== "running") SOUND.ctx.resume(); } catch (e) {}
+      return SOUND;
     }
     function placeTap(s, ox, oy, w, h) {
       var p = WCSky.phase(), b = BODY[p];
