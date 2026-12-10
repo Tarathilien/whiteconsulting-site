@@ -17,12 +17,13 @@
   /* Rooms. Positions are fractions of the painting's width and height.
      fire: centre and size of the fire's glow; box: the firebox opening, where embers rise;
      panes: the window glass, where stars show; cas: Cassiopeia in the window (centre x, centre y, width);
+     radio: the old radio, which turns the music off and on (left, top, width, height); dial: its glowing dial (centre x, centre y, width, height);
      focus: the point a still view centres on; ready: false keeps a room out until its painting is in place.
      A room painted as an edit of the base room borrows its positions with like: "base". */
   var ROOMS = {
-    base: { ready: true, fire: [0.75, 0.70, 0.17, 0.20], box: [0.69, 0.58, 0.12, 0.20],
-            panes: [[0.405, 0.235, 0.07, 0.115], [0.483, 0.235, 0.07, 0.115], [0.405, 0.36, 0.07, 0.115], [0.483, 0.36, 0.07, 0.115]],
-            cas: [0.48, 0.30, 0.10], focus: [0.55, 0.62] },
+    base: { ready: true, fire: [0.50, 0.66, 0.16, 0.20], box: [0.44, 0.55, 0.12, 0.20],
+            panes: [[0.105, 0.235, 0.07, 0.115], [0.183, 0.235, 0.07, 0.115], [0.105, 0.36, 0.07, 0.115], [0.183, 0.36, 0.07, 0.115]],
+            cas: [0.18, 0.30, 0.10], radio: [0.78, 0.48, 0.12, 0.17], dial: [0.84, 0.56, 0.035, 0.035], focus: [0.5, 0.6] },
     christmas: { ready: false, like: "base" },
     spring: { ready: false, like: "base" },
     summer: { ready: false, like: "base" },
@@ -56,7 +57,7 @@
   function spot(key) { var r = ROOMS[key]; return r.like ? Object.assign({}, ROOMS[r.like], r) : r; }
 
   /* ---------- the room's markup, built once ---------- */
-  var box, glow, shade, stage, canvas, img, fireEl, lightEl, embersEl, panesEl = [], ui, outBtn, muteBtn, vol, roomKey = null, room = null;
+  var radioBtn, dialEl, radioOn = true, box, glow, shade, stage, canvas, img, fireEl, lightEl, embersEl, panesEl = [], ui, outBtn, muteBtn, vol, roomKey = null, room = null;
   function build() {
     if (box) return;
     box = document.createElement("div");
@@ -64,7 +65,8 @@
     box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "Inside the cabin");
     box.innerHTML =
       '<div class="cb-glow"></div>' +
-      '<div class="cb-room"><div class="cb-canvas"><img alt="" draggable="false"><div class="cb-light"></div><div class="cb-fire"></div><canvas class="cb-embers"></canvas><div class="cb-vign"></div></div></div>' +
+      '<div class="cb-room"><div class="cb-canvas"><img alt="" draggable="false"><div class="cb-light"></div><div class="cb-fire"></div><canvas class="cb-embers"></canvas><div class="cb-vign"></div>' +
+      '<button class="cb-radio" type="button" aria-label="Radio" aria-pressed="true"></button><div class="cb-dial"></div></div></div>' +
       '<div class="cb-shade"></div>' +
       '<div class="cb-ui"><button class="cb-out" type="button">Step outside</button>' +
       '<p class="cb-credit">&lsquo;A Kind Of Hope&rsquo; by Scott Buckley - released under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC-BY 4.0</a>. <a href="https://www.scottbuckley.com.au" target="_blank" rel="noopener">www.scottbuckley.com.au</a></p>' +
@@ -76,10 +78,12 @@
     glow = box.querySelector(".cb-glow"); shade = box.querySelector(".cb-shade");
     stage = box.querySelector(".cb-room"); canvas = box.querySelector(".cb-canvas"); img = canvas.querySelector("img");
     fireEl = box.querySelector(".cb-fire"); lightEl = box.querySelector(".cb-light"); embersEl = box.querySelector(".cb-embers");
+    radioBtn = box.querySelector(".cb-radio"); dialEl = box.querySelector(".cb-dial");
     ui = box.querySelector(".cb-ui"); outBtn = box.querySelector(".cb-out"); muteBtn = box.querySelector(".cb-mute"); vol = box.querySelector(".cb-vol input");
 
     outBtn.addEventListener("click", function () { exit(false); });
     muteBtn.addEventListener("click", function () { setMuted(!muted); wake(); });
+    radioBtn.addEventListener("click", function () { setRadio(!radioOn); wake(); });
     vol.addEventListener("input", function () { level = vol.value / 100; if (muted && level > 0) setMuted(false); else applyVolume(0.15); });
     ["pointermove", "pointerdown", "keydown", "touchstart"].forEach(function (ev) { box.addEventListener(ev, wake, { passive: true }); });
   }
@@ -91,6 +95,13 @@
     lightEl.style.setProperty("--lx", (r.fire[0] * 100) + "%"); lightEl.style.setProperty("--ly", (r.fire[1] * 100) + "%");
     embersEl.style.left = (r.box[0] * 100) + "%"; embersEl.style.top = (r.box[1] * 100) + "%";
     embersEl.style.width = (r.box[2] * 100) + "%"; embersEl.style.height = (r.box[3] * 100) + "%";
+    if (r.radio) {
+      radioBtn.hidden = false; dialEl.hidden = false;
+      radioBtn.style.left = (r.radio[0] * 100) + "%"; radioBtn.style.top = (r.radio[1] * 100) + "%";
+      radioBtn.style.width = (r.radio[2] * 100) + "%"; radioBtn.style.height = (r.radio[3] * 100) + "%";
+      dialEl.style.left = (r.dial[0] * 100) + "%"; dialEl.style.top = (r.dial[1] * 100) + "%";
+      dialEl.style.width = (r.dial[2] * 100) + "%"; dialEl.style.height = (r.dial[3] * 100) + "%";
+    } else { radioBtn.hidden = true; dialEl.hidden = true; }
     panesEl.forEach(function (p) { p.remove(); }); panesEl = [];
     for (i = 0; i < r.panes.length; i++) {
       var pr = r.panes[i], p = document.createElement("div");
@@ -247,6 +258,15 @@
     muteBtn.setAttribute("aria-pressed", m ? "true" : "false");
     applyVolume(0.3);
   }
+  /* The radio plays the music: its dial glows while it is on, and a click turns it off or back on. The fire keeps crackling. */
+  function setRadio(on) {
+    radioOn = on;
+    box.classList.toggle("cb-radio-on", on);
+    radioBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    if (!A) return;
+    if (A.ctx) ramp(A.music.gain, on ? 1 : 0, on ? 1.5 : 0.6);
+    else A.els.forEach(function (el) { el.muted = !on; });
+  }
   function startFire() {
     if (!A.ctx) return;
     if (!A.fireBuf) A.fireBuf = crackle(A.ctx);
@@ -258,6 +278,8 @@
   function startMusic() {
     A.on = true; A.i = 0;
     startTrack();
+    radioOn = true; box.classList.add("cb-radio-on"); radioBtn.setAttribute("aria-pressed", "true");
+    A.els.forEach(function (el) { el.muted = false; });
     if (A.ctx) ramp(A.music.gain, 1, 4);
   }
   function stopSound(secs) {
@@ -348,7 +370,7 @@
     glow.style.left = at.x + "px"; glow.style.top = at.y + "px";
     var far = Math.hypot(Math.max(at.x, innerWidth - at.x), Math.max(at.y, innerHeight - at.y));
     box.style.setProperty("--gs", Math.ceil(far / 3.5));
-    box.className = ""; box.hidden = false;
+    box.className = muted ? "cb-muted" : ""; box.hidden = false;
     void box.offsetWidth;
     root.classList.add("in-cabin");
     if (!reduce) { hero.classList.remove("cb-back", "cb-snap"); hero.style.setProperty("--cbz", 8); hero.classList.add("cb-zoom"); }
@@ -409,7 +431,7 @@
 
   /* For checking from the console: which room, and whether the sound is running */
   function state() {
-    return { open: open, room: roomKey, sound: A ? (A.ctx ? A.ctx.state : "plain") : "none",
+    return { open: open, room: roomKey, radio: radioOn, music: A && A.ctx ? +A.music.gain.value.toFixed(2) : null, sound: A ? (A.ctx ? A.ctx.state : "plain") : "none",
              playing: A ? A.els.map(function (el) { return !el.paused && el.getAttribute("data-m") === "1"; }) : [], at: A ? A.els.map(function (el) { return Math.round(el.currentTime); }) : [] };
   }
   window.WCCabin = { enter: enter, exit: function () { exit(false); }, room: pickRoom, state: state };

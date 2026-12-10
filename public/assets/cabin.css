@@ -35,6 +35,14 @@ html.in-cabin,html.in-cabin body{overflow:hidden}
   background:radial-gradient(ellipse var(--lw,70%) var(--lh,80%) at var(--lx,70%) var(--ly,70%),rgba(255,170,80,.95),rgba(255,140,60,.35) 45%,rgba(0,0,0,0) 75%)}
 .cb-vign{inset:0;background:radial-gradient(ellipse 85% 85% at 50% 55%,rgba(0,0,0,0) 55%,rgba(8,4,2,.55))}
 .cb-embers{mix-blend-mode:screen}
+/* The old radio: a click turns the music off or on; its dial glows while it plays */
+.cb-radio{position:absolute;z-index:2;border:0;padding:0;margin:0;background:transparent;border-radius:10px;cursor:pointer;pointer-events:auto}
+.cb-radio[hidden],.cb-dial[hidden]{display:none}
+.cb-dial{position:absolute;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity 1s ease;mix-blend-mode:screen;
+  background:radial-gradient(closest-side,rgba(255,226,160,.95),rgba(255,180,90,.55) 45%,rgba(255,150,60,0))}
+.cb-radio-on .cb-dial{opacity:.85}
+.cb-radio:hover+.cb-dial{opacity:1}
+.cb-radio:focus-visible{outline:2px solid #E2BC68;outline-offset:3px}
 /* Stars through the window */
 .cb-pane{overflow:hidden;mix-blend-mode:screen}
 .cb-pane i{position:absolute;width:var(--sz,2px);height:var(--sz,2px);margin:calc(var(--sz,2px)/-2) 0 0 calc(var(--sz,2px)/-2);border-radius:50%;background:#FFF6E0;
