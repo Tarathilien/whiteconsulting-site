@@ -24,7 +24,7 @@
     base: { ready: true, fire: [0.5293, 0.5739, 0.1675, 0.2976], box: [0.4545, 0.4251, 0.1495, 0.255],
             panes: [[0.1106, 0.1764, 0.0437, 0.1807], [0.1639, 0.1913, 0.0873, 0.0638], [0.1639, 0.255, 0.0467, 0.0829]],
             cas: [0.2063, 0.2221, 0.0658], radio: [0.8206, 0.3316, 0.1734, 0.3401], dial: [0.89, 0.5611, 0.0574, 0.0808], focus: [0.5, 0.55] },
-    christmas: { ready: false, like: "base" },
+    christmas: { ready: true, like: "base" },
     spring: { ready: false, like: "base" },
     summer: { ready: false, like: "base" },
     fall: { ready: false, like: "base" },

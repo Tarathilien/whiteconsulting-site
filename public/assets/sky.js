@@ -251,8 +251,8 @@
       var prefetch = function () {
         if (cabinLoading || window.WCCabin) return;
         cabinLoading = true;
-        var l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/assets/cabin.css?v=1"; document.head.appendChild(l);
-        var sc = document.createElement("script"); sc.src = "/assets/cabin.js?v=1"; sc.async = true;
+        var l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/assets/cabin.css?v=2"; document.head.appendChild(l);
+        var sc = document.createElement("script"); sc.src = "/assets/cabin.js?v=2"; sc.async = true;
         sc.onload = function () { if (window.WCCabin && door.pending) { var a = door.pending; door.pending = null; window.WCCabin.enter(door, a); } };
         document.head.appendChild(sc);
       };
