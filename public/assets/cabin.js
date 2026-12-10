@@ -1,7 +1,7 @@
 /* Inside the cabin (T184, D142).
    sky.js loads this the first time the night cabin door is clicked or pointed at; nothing here runs before that.
    - The painting zooms toward the door, warm light fills the screen and the room fades in.
-   - The fire's flicker, the embers, the firelight on the room, the stars in the window and the fire's crackle are made here in code.
+   - The fire's flicker, the embers, the firelight on the room, the stars in the window and the fire's low roar are made here in code.
    - Music: "A Kind Of Hope" by Scott Buckley, released under CC BY 4.0, credited in the room.
      Two players overlap at the end of the track, so it loops without a long quiet stretch.
    - The room follows the calendar (seasons and holidays). Each room is a painting in /assets/img/cabin/.
@@ -219,7 +219,7 @@
   }
 
   /* ---------- sound ---------- */
-  var A = null, level = 0.7, muted = false, OVERLAP = 14, FIRE = 0.55;
+  var A = null, level = 0.7, muted = false, OVERLAP = 14, FIRE = 0.55 * 0.25;
   function setupSound(sound) {
     if (A) return A;
     sound = sound || {};
@@ -301,38 +301,23 @@
       A.els.forEach(function (el) { try { el.pause(); } catch (e) {} });
     }
   }
-  /* A fire's crackle: a low, breathing roar with ticks and the odd pop. 14 seconds, joined end to start. */
+  /* The fire's sound: a low, breathing roar, 14 seconds joined end to start.
+     Jared turned the crackle (ticks and pops) off and the fire down to a quarter of its first level (2026-12-09). */
   function crackle(ctx) {
-    var sr = ctx.sampleRate, L = Math.floor(sr * 14), F = Math.floor(sr * 1), n = L + F, c, i, k;
+    var sr = ctx.sampleRate, L = Math.floor(sr * 14), F = Math.floor(sr * 1), n = L + F, c, i;
     var buf = ctx.createBuffer(2, L, sr), tmp = [new Float32Array(n), new Float32Array(n)];
     for (c = 0; c < 2; c++) {
       var d = tmp[c], br = 0;
       for (i = 0; i < n; i++) {
         br = (br + 0.02 * (Math.random() * 2 - 1)) / 1.02;
-        d[i] = br * 1.6 * (0.7 + 0.3 * Math.sin(2 * Math.PI * i / (sr * 3.7) + c * 1.3));
+        d[i] = br * 1.6 * 1.34 * (0.7 + 0.3 * Math.sin(2 * Math.PI * i / (sr * 3.7) + c * 1.3));
       }
     }
-    var t = 0;
-    while (true) {
-      t += Math.floor(-Math.log(1 - Math.random()) * sr / 11);
-      if (t >= n) break;
-      var big = Math.random() < 0.07;
-      var amp = big ? 0.3 + Math.random() * 0.4 : 0.02 + Math.pow(Math.random(), 2.4) * 0.3;
-      var len = Math.floor(sr * (big ? 0.015 + Math.random() * 0.035 : 0.0008 + Math.random() * 0.005));
-      var dec = len / 4, pan = Math.random(), prev = 0, keep = big ? 0.25 : 0.92;
-      for (k = 0; k < len && t + k < n; k++) {
-        var v = Math.random() * 2 - 1, s = (v - prev * keep) * Math.exp(-k / dec) * amp; prev = v;
-        tmp[0][t + k] += s * (1 - pan * 0.6); tmp[1][t + k] += s * (0.4 + pan * 0.6);
-      }
-    }
-    var peak = 0;
     for (c = 0; c < 2; c++) {
       var out = buf.getChannelData(c), src = tmp[c];
       for (i = 0; i < L; i++) out[i] = src[i];
       for (i = 0; i < F; i++) { var g = i / F; out[i] = src[i] * g + src[L + i] * (1 - g); }
-      for (i = 0; i < L; i++) { var a = out[i] < 0 ? -out[i] : out[i]; if (a > peak) peak = a; }
     }
-    if (peak > 0) for (c = 0; c < 2; c++) { out = buf.getChannelData(c); for (i = 0; i < L; i++) out[i] *= 0.9 / peak; }
     return buf;
   }
 
