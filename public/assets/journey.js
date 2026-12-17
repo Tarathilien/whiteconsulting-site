@@ -767,7 +767,7 @@ function renderResults() {
     sec = document.createElement("section"); sec.id = "results-section"; sec.className = "res-sec";
     var js = $("journey-section"); js.parentNode.insertBefore(sec, js.nextSibling);
   }
-  var h = '<div class="wrap"><div class="eyebrow">Your results</div><h2 id="results-heading" tabindex="-1">Your level: ' + esc(rep.level) + '</h2><p class="lede">' + esc(rep.levelLine) + "</p>";
+  var h = '<div class="wrap"><h2 id="results-heading" tabindex="-1">Your level: ' + esc(rep.level) + '</h2><p class="lede">' + esc(rep.levelLine) + "</p>";
   if (WORDS.care[rep.level] && rep.gaps && rep.gaps.length) h += '<p class="res-care">' + WORDS.care[rep.level] + "</p>";
   h += '<p class="res-email" id="res-email">' + emailLine() + "</p>";
   if (resendToken && !resendUsed) h += '<details class="res-fix"' + (result.emailStatus === "failed" ? " open" : "") + '><summary>Wrong email address? Correct it</summary><form id="res-form" novalidate><label for="res-addr">Correct email address</label><input id="res-addr" type="email" autocomplete="email" value="' + esc(form.email) + '"><div class="j-err" id="res-err" role="alert"></div><button type="submit" class="btn">Send it there instead</button></form></details>';

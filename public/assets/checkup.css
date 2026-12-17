@@ -48,7 +48,6 @@ html[data-theme=light] .st.info{background:#e9ecf1;color:#4a5566}
 .smp summary::after{content:"+";font-weight:700}
 .smp[open] summary::after{content:"\2212"}
 .smp-in{padding-top:14px}
-.smp-in .eyebrow{margin-bottom:8px}
 .sm-free{font-style:normal;font-size:11px;color:#5b6576;margin-left:auto;white-space:nowrap}
 .sm-sub{font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;color:#5b6576;margin:14px 0 2px;padding-top:10px;border-top:1px solid #E6E9EF}
 .sm-sub+.sm-row{border-top:0}
