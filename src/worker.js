@@ -1402,7 +1402,7 @@ function recordShell(title, inner) {
 function recordPageHtml(data) {
   const rows = (list, cols) => list.map((r) => "<tr>" + cols.map((c) => "<td>" + esc(String(r[c] === undefined ? "" : r[c])) + "</td>").join("") + "</tr>").join("");
   return recordShell("Monthly Tech Checkup record",
-    `<div class="page-hero"><div class="wrap"><div class="eyebrow">Monthly Tech Checkup record</div><h1 style="font-size:clamp(30px,5vw,48px)">${esc(data.org)}</h1>` +
+    `<div class="page-hero"><div class="wrap"><h1 style="font-size:clamp(30px,5vw,48px)">${esc(data.org)}</h1>` +
     `<p class="lede">${esc(data.domain)} &middot; checked daily since ${esc(data.since)} &middot; record as of ${esc(data.asOf)}</p>` +
     `<div class="btns noprint" style="margin-top:18px"><button type="button" class="btn" data-print>Print this record</button></div></div></div>` +
     `<section><div class="wrap narrow"><h2 style="font-size:26px">Checks by month</h2><table class="rec"><tr><th>Month</th><th>Checks</th><th>Problems found</th><th>Fixed</th></tr>` +

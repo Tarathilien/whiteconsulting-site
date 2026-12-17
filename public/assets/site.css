@@ -22,7 +22,6 @@ h3{font-size:21px;margin-bottom:6px}
 p{margin:0 0 14px}
 .wrap{max-width:1120px;margin:0 auto;padding:0 22px}
 .narrow{max-width:760px}
-.eyebrow{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);font-weight:600;margin-bottom:12px}
 .lede{font-size:clamp(18px,2.2vw,21px);color:var(--muted);max-width:36em}
 .muted{color:var(--muted)}
 :focus-visible{outline:3px solid var(--gold-hi);outline-offset:3px;border-radius:4px}
@@ -230,7 +229,6 @@ a.more::after{content:" \2192"}
 .j-path li b{display:block}.j-path li span{color:var(--muted)}
 .j-fine{font-size:12.5px;color:var(--muted);margin:10px 0 0}
 .j-head{z-index:2;position:absolute;left:0;right:0;top:0;padding:22px 20px 0;text-align:center;pointer-events:none}
-.j-head .eyebrow{margin-bottom:4px}
 
 .j-hero{grid-area:1/1;position:relative;z-index:5;min-height:0;transition:opacity .8s ease,visibility .8s}
 .j-hero .wrap{padding-top:40px;padding-bottom:40px}
